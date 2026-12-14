@@ -8,7 +8,6 @@
  * - a missing binary surfaces reason = "mavctl_unavailable".
  */
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,10 +17,12 @@ import type { MissionV1 } from "../mission/types";
 import type { Telemetry, VehicleStatus } from "../vehicle/types";
 import { mapMavctlOutcome } from "./dryRun";
 import {
+  assertAllowedMavctlArgs,
   buildDryRunUploadArgs,
   buildStatusArgs,
   buildTelemetryArgs,
 } from "./argv";
+import { normalizeTelemetry, normalizeVehicleStatus } from "./normalize";
 import type { DryRunResult, MavctlClient } from "./types";
 
 export interface SpawnOutcome {
@@ -103,25 +104,24 @@ export class LocalMavctlClient implements MavctlClient {
     return { outcome, argv: [binary, ...args] };
   }
 
+  /**
+   * Run an allow-listed argv and return the raw spawn outcome. The Local
+   * Host uses this for read-only status/telemetry; `assertAllowedMavctlArgs`
+   * keeps the surface limited to the dry-run/read-only commands.
+   */
+  async invoke(args: string[]): Promise<SpawnOutcome> {
+    assertAllowedMavctlArgs(args);
+    const { outcome } = await this.run(this.binary, args);
+    return outcome;
+  }
+
   async getStatus(): Promise<VehicleStatus> {
     const args = buildStatusArgs();
     const { outcome } = await this.run(this.binary, args);
     if (outcome.spawnError !== null) {
       throw new Error(this.unavailableMessage(outcome.spawnError));
     }
-    const parsed = JSON.parse(outcome.stdout) as Partial<VehicleStatus>;
-    return {
-      connected: parsed.connected ?? false,
-      armed: parsed.armed ?? null,
-      flight_mode: parsed.flight_mode ?? null,
-      gps: parsed.gps ?? null,
-      home_position: parsed.home_position ?? null,
-      position: parsed.position ?? null,
-      health:
-        parsed.health ?? {
-          estimator: { status: "unknown", age_s: null },
-        },
-    };
+    return normalizeVehicleStatus(JSON.parse(outcome.stdout) as unknown);
   }
 
   async getTelemetry(): Promise<Telemetry> {
@@ -130,8 +130,7 @@ export class LocalMavctlClient implements MavctlClient {
     if (outcome.spawnError !== null) {
       throw new Error(this.unavailableMessage(outcome.spawnError));
     }
-    const parsed = JSON.parse(outcome.stdout) as Partial<Telemetry>;
-    return { position: parsed.position ?? null };
+    return normalizeTelemetry(JSON.parse(outcome.stdout) as unknown);
   }
 
   /**
@@ -145,7 +144,7 @@ export class LocalMavctlClient implements MavctlClient {
     let missionFile: string | null = null;
     try {
       tempDir = await mkdtemp(path.join(tmpdir(), "navweave-dryrun-"));
-      missionFile = path.join(tempDir, `mission-${randomUUID()}.json`);
+      missionFile = path.join(tempDir, "mission.json");
       await writeFile(missionFile, serializeMission(mission), { mode: 0o600 });
 
       const args = buildDryRunUploadArgs(missionFile);
