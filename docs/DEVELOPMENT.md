@@ -71,6 +71,18 @@ proxies those requests to `http://127.0.0.1:43173`.
 - See [LOCAL_HOST_BRIDGE.md](LOCAL_HOST_BRIDGE.md) for the route and error
   contract.
 
+### Codespaces / port forwarding
+
+Codespaces is a development environment, not a real flight-control
+environment.
+
+- **Local Host port `43173`: never forward.**
+- **Vite UI port (usually `5173`): Private Forward only.** Because Vite
+  proxies `/api/*` to the Local Host, a Public `5173` would expose the four
+  Local Host routes (including dry-run) to anyone with the URL.
+- The Local Host always binds only `127.0.0.1` / `::1` inside the
+  workspace. Never run `vite --host 0.0.0.0` (or `pnpm dev --host`).
+
 ## Testing notes
 
 - Tests live in `tests/` and run in jsdom via Vitest; the host suites use

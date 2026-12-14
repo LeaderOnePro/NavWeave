@@ -16,6 +16,7 @@ import {
   assertLoopbackBindHost,
   DEFAULT_LOCAL_HOST,
   DEFAULT_LOCAL_HOST_PORT,
+  resolveMavctlBinary,
 } from "../src/host/config";
 import { isMavctlAvailable } from "../src/host/mavctlRunner";
 import type { HostErrorResponse } from "../src/host/protocol";
@@ -86,6 +87,84 @@ describe("Local Host availability probe", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("mavctl binary configuration", () => {
+  it("falls back to mavctl for empty or whitespace values", () => {
+    expect(resolveMavctlBinary(undefined)).toBe("mavctl");
+    expect(resolveMavctlBinary("")).toBe("mavctl");
+    expect(resolveMavctlBinary("   \t ")).toBe("mavctl");
+    expect(resolveMavctlBinary(" /opt/mavctl ")).toBe("/opt/mavctl");
+  });
+
+  it("passes the resolved default binary to the availability check", async () => {
+    let seen = "";
+    const host = await startTestHost({
+      mavctlBinary: "   ",
+      availabilityCheck: async (binary) => {
+        seen = binary;
+        return true;
+      },
+    });
+
+    await jsonRequest(host.url, "/api/health");
+
+    expect(seen).toBe("mavctl");
+  });
+});
+
+describe("error message hygiene", () => {
+  it("does not echo the configured binary path in status errors", async () => {
+    const secret = "/secret/location/mavctl";
+    const spawn = spawnReturning({
+      spawnError: Object.assign(new Error(`spawn ${secret} ENOENT`), {
+        code: "ENOENT",
+      }),
+    });
+    const host = await startTestHost({
+      mavctlBinary: secret,
+      spawnImpl: spawn,
+    });
+
+    const response = await jsonRequest(host.url, "/api/mavctl/status");
+
+    expect(response.status).toBe(503);
+    expect(JSON.stringify(response.body)).not.toContain(secret);
+    expect(response.body).toMatchObject({
+      ok: false,
+      error: { reason: "mavctl_unavailable" },
+    });
+  });
+
+  it("does not echo the configured binary path in dry-run errors", async () => {
+    const secret = "/secret/location/mavctl";
+    const spawn = spawnReturning({
+      spawnError: Object.assign(new Error(`spawn ${secret} ENOENT`), {
+        code: "ENOENT",
+      }),
+    });
+    const host = await startTestHost({
+      mavctlBinary: secret,
+      spawnImpl: spawn,
+    });
+
+    const response = await jsonRequest(
+      host.url,
+      "/api/mavctl/mission/dry-run",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ mission: validMission() }),
+      },
+    );
+
+    expect(response.status).toBe(503);
+    expect(JSON.stringify(response.body)).not.toContain(secret);
+    expect(response.body).toMatchObject({
+      ok: false,
+      error: { reason: "mavctl_unavailable" },
+    });
   });
 });
 

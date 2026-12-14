@@ -8,6 +8,12 @@ export const DEFAULT_MAVCTL_BINARY = "mavctl";
 export const DEFAULT_MAVCTL_TIMEOUT_MS = 30_000;
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 
+/** Empty/whitespace binary configuration falls back to the default. */
+export function resolveMavctlBinary(raw: string | undefined): string {
+  const trimmed = raw?.trim() ?? "";
+  return trimmed === "" ? DEFAULT_MAVCTL_BINARY : trimmed;
+}
+
 /** Bind addresses accepted by `server.listen` — literal loopback only. */
 export function isLoopbackBindHost(host: string): boolean {
   return host === "127.0.0.1" || host === "::1";

@@ -10,23 +10,20 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import path from "node:path";
 
-import {
-  buildStatusArgs,
-  buildTelemetryArgs,
-} from "../bridge/argv";
 import { parseChecks, parseMavctlError } from "../bridge/dryRun";
 import {
   LocalMavctlClient,
+  LocalMavctlExecutionError,
+  LocalMavctlInvalidOutputError,
   type SpawnFunction,
   type SpawnOutcome,
 } from "../bridge/LocalMavctlClient";
-import { normalizeTelemetry, normalizeVehicleStatus } from "../bridge/normalize";
 import type { DryRunResult } from "../bridge/types";
 import type { MissionV1 } from "../mission/types";
 import type { Telemetry, VehicleStatus } from "../vehicle/types";
 import {
-  DEFAULT_MAVCTL_BINARY,
   DEFAULT_MAVCTL_TIMEOUT_MS,
+  resolveMavctlBinary,
 } from "./config";
 import { hostError } from "./errors";
 import type { HostErrorDetail } from "./protocol";
@@ -58,7 +55,7 @@ export interface MavctlRunnerOptions {
 export function createMavctlRunner(
   options: MavctlRunnerOptions = {},
 ): MavctlRunner {
-  const binary = options.mavctlBinary ?? DEFAULT_MAVCTL_BINARY;
+  const binary = resolveMavctlBinary(options.mavctlBinary);
   const client = new LocalMavctlClient({
     binary,
     timeoutMs: options.timeoutMs ?? DEFAULT_MAVCTL_TIMEOUT_MS,
@@ -79,35 +76,19 @@ export function createMavctlRunner(
 
     async getStatus(): Promise<RunnerResult<VehicleStatus>> {
       try {
-        const outcome = await client.invoke(buildStatusArgs());
-        const failure = failureFromOutcome(outcome, "status");
-        if (failure !== null) {
-          return { ok: false, error: failure };
-        }
-        const parsed = parseJsonObject(outcome.stdout);
-        if (parsed === null) {
-          return { ok: false, error: invalidOutput("status") };
-        }
-        return { ok: true, value: normalizeVehicleStatus(parsed) };
+        const value = await client.getStatus();
+        return { ok: true, value };
       } catch (error) {
-        return { ok: false, error: runnerFailure("status", error) };
+        return { ok: false, error: failureFromClientError(error, "status") };
       }
     },
 
     async getTelemetry(): Promise<RunnerResult<Telemetry>> {
       try {
-        const outcome = await client.invoke(buildTelemetryArgs());
-        const failure = failureFromOutcome(outcome, "telemetry");
-        if (failure !== null) {
-          return { ok: false, error: failure };
-        }
-        const parsed = parseJsonObject(outcome.stdout);
-        if (parsed === null) {
-          return { ok: false, error: invalidOutput("telemetry") };
-        }
-        return { ok: true, value: normalizeTelemetry(parsed) };
+        const value = await client.getTelemetry();
+        return { ok: true, value };
       } catch (error) {
-        return { ok: false, error: runnerFailure("telemetry", error) };
+        return { ok: false, error: failureFromClientError(error, "telemetry") };
       }
     },
 
@@ -138,10 +119,10 @@ export function createMavctlRunner(
           };
         }
         return { ok: true, value: result };
-      } catch (error) {
+      } catch {
         return {
           ok: false,
-          error: runnerFailure("mission upload dry-run", error),
+          error: runnerFailure("mission upload dry-run"),
         };
       }
     },
@@ -153,12 +134,13 @@ export function createMavctlRunner(
  * spawning it. Only the boolean crosses the wire — never the path.
  */
 export async function isMavctlAvailable(binary: string): Promise<boolean> {
-  const candidates = binary.includes(path.sep)
-    ? [binary]
+  const resolved = resolveMavctlBinary(binary);
+  const candidates = resolved.includes(path.sep)
+    ? [resolved]
     : (process.env.PATH ?? "")
         .split(path.delimiter)
         .filter((directory) => directory !== "")
-        .map((directory) => path.join(directory, binary));
+        .map((directory) => path.join(directory, resolved));
 
   for (const candidate of candidates) {
     try {
@@ -171,15 +153,20 @@ export async function isMavctlAvailable(binary: string): Promise<boolean> {
   return false;
 }
 
-function parseJsonObject(text: string): Record<string, unknown> | null {
-  try {
-    const value = JSON.parse(text) as unknown;
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
+function failureFromClientError(
+  error: unknown,
+  context: "status" | "telemetry",
+): HostErrorDetail {
+  if (error instanceof LocalMavctlExecutionError) {
+    const failure = failureFromOutcome(error.outcome, context);
+    if (failure !== null) {
+      return failure;
+    }
   }
+  if (error instanceof LocalMavctlInvalidOutputError) {
+    return invalidOutput(context);
+  }
+  return runnerFailure(context);
 }
 
 /** Map a spawn outcome to an error envelope; null means exit 0 and usable. */
@@ -191,13 +178,13 @@ function failureFromOutcome(
     if (outcome.spawnError.code === "ENOENT") {
       return hostError(
         "mavctl_unavailable",
-        `could not run mavctl (${outcome.spawnError.message})`,
+        "could not run mavctl: binary not found on the host",
         "install mavctl or switch to Mock Mode",
       );
     }
     return hostError(
       "mavctl_failed",
-      `could not run mavctl: ${outcome.spawnError.message}`,
+      "could not run mavctl: failed to start the host binary",
       "check that the mavctl binary is executable by the local host",
     );
   }
@@ -234,12 +221,10 @@ function invalidOutput(context: string): HostErrorDetail {
   );
 }
 
-function runnerFailure(context: string, error: unknown): HostErrorDetail {
+function runnerFailure(context: string): HostErrorDetail {
   return hostError(
     "mavctl_failed",
-    `local host could not run mavctl ${context}: ${
-      error instanceof Error ? error.message : String(error)
-    }`,
+    `local host could not run mavctl ${context}`,
     "check the local host logs and the mavctl installation",
   );
 }

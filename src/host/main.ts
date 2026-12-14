@@ -10,6 +10,7 @@
 import {
   DEFAULT_LOCAL_HOST,
   DEFAULT_LOCAL_HOST_PORT,
+  resolveMavctlBinary,
 } from "./config";
 import { startLocalHost } from "./server";
 
@@ -29,7 +30,7 @@ async function main(): Promise<void> {
   const running = await startLocalHost({
     host: process.env.NAVWEAVE_LOCAL_HOST ?? DEFAULT_LOCAL_HOST,
     port: envPort(),
-    mavctlBinary: process.env.NAVWEAVE_MAVCTL_BIN ?? "mavctl",
+    mavctlBinary: resolveMavctlBinary(process.env.NAVWEAVE_MAVCTL_BIN),
   });
 
   console.warn(

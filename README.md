@@ -148,6 +148,13 @@ non-loopback browser origins. The browser bundle never imports
 `node:child_process` or any other Node built-in; only the host process
 imports `LocalMavctlClient`.
 
+**Codespaces / port forwarding:** Codespaces is a development environment,
+not a real flight-control environment. The Vite UI port (usually `5173`)
+may only be forwarded as **Private**; never make it Public. The Local Host
+port `43173` must never be forwarded. The Local Host always binds only
+`127.0.0.1` / `::1`; do not run `vite --host 0.0.0.0` (or
+`pnpm dev --host`).
+
 ## Development workflow
 
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for commands, layout and the

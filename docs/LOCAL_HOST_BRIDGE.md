@@ -62,7 +62,20 @@ Environment variables for the host process:
 | --- | --- | --- |
 | `NAVWEAVE_LOCAL_HOST` | `127.0.0.1` | Only `127.0.0.1` / `::1` accepted |
 | `NAVWEAVE_LOCAL_PORT` | `43173` | The Vite proxy target is fixed at 43173; update `vite.config.ts` if you change it |
-| `NAVWEAVE_MAVCTL_BIN` | `mavctl` | Path or PATH name resolved on the host |
+| `NAVWEAVE_MAVCTL_BIN` | `mavctl` | Path or PATH name resolved on the host; empty/whitespace falls back to `mavctl` |
+
+## Codespaces / port forwarding
+
+Codespaces is a development environment, not a real flight-control
+environment. Port visibility rules:
+
+- **Local Host port `43173`: never forward.** Do not expose it directly
+  or through a public proxy.
+- **Vite UI port (usually `5173`): Private Forward only.** It proxies
+  `/api/*` to the Local Host, so making `5173` Public would expose the four
+  Local Host routes (including the dry-run POST) to anyone with the URL.
+- The Local Host always binds only `127.0.0.1` / `::1` inside the
+  workspace. Never run `vite --host 0.0.0.0` (or `pnpm dev --host`).
 
 ## Routes
 

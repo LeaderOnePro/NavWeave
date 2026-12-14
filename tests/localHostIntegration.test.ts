@@ -1,6 +1,10 @@
 // @vitest-environment node
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { build } from "vite";
 
 import {
   LocalHostError,
@@ -198,4 +202,39 @@ describe("browser bundle safety", () => {
     );
     expect(source).not.toMatch(/from\s+"node:/);
   });
+
+  it(
+    "keeps the production bundle free of Node built-ins",
+    async () => {
+      const outDir = await mkdtemp(path.join(tmpdir(), "navweave-bundle-"));
+      try {
+        await build({
+          configFile: path.join(
+            fileURLToPath(new URL("..", import.meta.url)),
+            "vite.config.ts",
+          ),
+          logLevel: "silent",
+          build: { outDir, emptyOutDir: true },
+        });
+        const assetsDir = path.join(outDir, "assets");
+        const files = (await readdir(assetsDir)).filter((file) =>
+          file.endsWith(".js"),
+        );
+        expect(files.length).toBeGreaterThan(0);
+        const bundle = (
+          await Promise.all(
+            files.map((file) => readFile(path.join(assetsDir, file), "utf8")),
+          )
+        ).join("\n");
+
+        expect(bundle).not.toContain("node:child_process");
+        expect(bundle).not.toContain("node:fs");
+        expect(bundle).not.toContain("node:os");
+        expect(bundle).not.toMatch(/["']node:[a-z/]+["']/);
+      } finally {
+        await rm(outDir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
 });

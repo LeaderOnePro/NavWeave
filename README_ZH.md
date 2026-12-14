@@ -139,6 +139,12 @@ POST /api/mavctl/mission/dry-run      body: {"mission": <Mission JSON v1>}
 bundle 绝不 import `node:child_process` 或其他 Node 内置模块；只有 host
 进程 import `LocalMavctlClient`。
 
+**Codespaces / 端口转发：** Codespaces 是开发环境，不是真实飞控环境。
+Vite UI 端口（通常 `5173`）只能以 **Private** 方式 Forward，绝不能设为
+Public；Local Host 端口 `43173` 不得 Forward。Local Host 永远只绑定
+`127.0.0.1` / `::1`；不要运行 `vite --host 0.0.0.0`（或
+`pnpm dev --host`）。
+
 ## 与 mavctl 的关系
 
 - mavctl 是执行层，也是 schema 权威（见 [MAVCTL_CONTRACT.md](docs/MAVCTL_CONTRACT.md)）。
