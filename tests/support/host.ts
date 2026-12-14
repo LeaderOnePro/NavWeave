@@ -62,6 +62,14 @@ export function spawnCalls(
   ).mock.calls;
 }
 
+/** Fail closed: a test that forgets to inject a spawn seam must not run a
+ * real process. */
+const refuseSpawn: SpawnFunction = async () => {
+  throw new Error(
+    "test attempted to spawn mavctl without an injected spawn seam",
+  );
+};
+
 export async function startTestHost(
   options: LocalHostOptions = {},
 ): Promise<RunningLocalHost> {
@@ -69,6 +77,7 @@ export async function startTestHost(
     port: 0,
     availabilityCheck: async () => true,
     ...options,
+    spawnImpl: options.spawnImpl ?? refuseSpawn,
   });
   runningHosts.push(host);
   return host;

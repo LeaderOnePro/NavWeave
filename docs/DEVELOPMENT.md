@@ -13,6 +13,7 @@ Local development guide for the planning POC.
 
 ```bash
 pnpm install        # once per clone
+pnpm host           # Local Host (dry-run only) on 127.0.0.1:43173
 pnpm dev            # offline planning UI on http://localhost:5173
 pnpm test           # Vitest run (unit + component)
 pnpm test:watch     # Vitest watch mode
@@ -31,23 +32,54 @@ split with mavctl. The short version:
 - `src/mission/` — pure Mission JSON v1 library (no React, no DOM);
 - `src/vehicle/` — vehicle status types + deterministic mock state;
 - `src/bridge/` — the only mavctl-facing layer; Mock by default,
-  Node-only local client behind the argv dry-run invariant;
+  Node-only local client behind the argv dry-run invariant, plus a
+  browser-safe fetch client for the Local Host;
+- `src/host/` — the loopback-only Local Host (four `/api` routes,
+  health/error envelopes, allowlisted mavctl runner);
 - `src/components/`, `src/app/`, `src/hooks/` — React planning UI.
 
 ## Bridge modes
 
 | Mode | What it does | Where it runs |
 | --- | --- | --- |
-| **Mock** (default) | deterministic status/telemetry + dry-run scenarios | browser |
-| **Local dry-run** | `mavctl mission upload --dry-run` against a temp file | Node-only module; unit-tested; browser wiring needs the future local host bridge (see ROADMAP.md) |
+| **Mock** (default) | deterministic status/telemetry + dry-run scenarios | browser only; no host or mavctl needed |
+| **Local Dry-Run Mode** | host health/status/telemetry + `mavctl mission upload --confirm --dry-run --json` against a temp file | browser → same-origin `/api/*` → Vite proxy → loopback Local Host (`pnpm host`) → mavctl |
 
 The UI always shows the active mode. Never mistake Mock for a live vehicle.
 
+## Local Dry-Run Mode workflow
+
+```bash
+# terminal 1
+pnpm host
+
+# terminal 2
+pnpm dev
+```
+
+Open `http://localhost:5173` and switch the bridge select to **Local
+Dry-Run Mode**. The browser calls same-origin `/api/*`; `vite.config.ts`
+proxies those requests to `http://127.0.0.1:43173`.
+
+- Mock remains the default and works with no host and no mavctl.
+- The host refuses non-loopback binds; only `127.0.0.1` / `::1` are
+  accepted (default `127.0.0.1:43173`).
+- Host environment variables: `NAVWEAVE_LOCAL_HOST`,
+  `NAVWEAVE_LOCAL_PORT`, `NAVWEAVE_MAVCTL_BIN`.
+- If the host is down, the UI shows `reason=local_host_unavailable` and the
+  hint to start `pnpm host` or switch to Mock Mode.
+- See [LOCAL_HOST_BRIDGE.md](LOCAL_HOST_BRIDGE.md) for the route and error
+  contract.
+
 ## Testing notes
 
-- Tests live in `tests/` and run in jsdom via Vitest;
-- the spawn seam (`SpawnFunction`) is injected — the unit suite never calls
-  the real mavctl binary;
+- Tests live in `tests/` and run in jsdom via Vitest; the host suites use
+  `// @vitest-environment node` because they start a real loopback HTTP
+  server;
+- the spawn seam (`SpawnFunction`) is injected — the unit/integration suites
+  never call the real mavctl binary;
+- `tests/app.test.tsx` mocks `fetch` for Local Dry-Run Mode; no
+  `child_process` is involved in the browser tests;
 - clocks are faked where relevant; no sleeps.
 
 ## Publishing checklist (for maintainers)

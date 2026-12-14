@@ -13,10 +13,10 @@ missions; mavctl executes them safely.**
 
 ## v0.x — Planning depth
 
-- [ ] Local host bridge: a small Node host that exposes the existing
-      `LocalMavctlClient` (dry-run only) to the browser UI — the browser
-      itself cannot spawn processes (TODO recorded in the POC);
-
+- [x] Local host bridge v0.1: loopback-only Node host (`src/host/`) that
+      exposes `LocalMavctlClient` through four `/api` routes; browser-safe
+      fetch client, Vite `/api` proxy, and Local Dry-Run Mode UI (see
+      [LOCAL_HOST_BRIDGE.md](LOCAL_HOST_BRIDGE.md));
 - [ ] `mission download` read-only display, diff against the current plan
 - [ ] Land item editing (lat/lon/alt + abort altitude) in the canvas
 - [ ] Multiple saved plans in browser storage
@@ -34,4 +34,5 @@ missions; mavctl executes them safely.**
 - No model emits MAVLink; the action space stays bounded to mavctl tools
 
 Non-goals for any version: executing flight commands, non-dry-run upload,
-online-only maps, accounts/cloud, real-aircraft support claims.
+public/remote Local Host exposure or broad CORS, online-only maps,
+accounts/cloud, real-aircraft support claims.

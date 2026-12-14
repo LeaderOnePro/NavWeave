@@ -3,12 +3,14 @@
 One-page overview of where the POC stands and where it is going.
 
 ```text
-User + Map UI
+User + Map UI (browser)
   → NavWeave planning state
     → Mission JSON v1
-      → MavctlClient (Mock default / local dry-run opt-in)
-        → mavctl CLI + daemon
-          → ArduPilot
+      → same-origin /api/* (Vite dev proxy)
+        → Local Host (loopback 127.0.0.1:43173, dry-run only)
+          → MavctlClient (Mock default / local dry-run opt-in)
+            → mavctl CLI + daemon
+              → ArduPilot
 ```
 
 ## Done (POC v0)
@@ -24,8 +26,11 @@ User + Map UI
   (connected / GPS / health-observed);
 - mavctl bridge abstraction: `MockMavctlClient` (default) +
   `LocalMavctlClient` (opt-in, dry-run only, temp file deleted);
+- Local Host bridge v0.1 (`src/host/`): loopback-only
+  `127.0.0.1:43173`, four `/api` routes, unified error envelope,
+  browser-safe fetch client, Vite `/api` proxy, Local Dry-Run Mode UI;
 - safety banner, dry-run review panel, guard reason/hint display;
-- docs: architecture, mavctl contract, safety, roadmap.
+- docs: architecture, mavctl contract, local host bridge, safety, roadmap.
 
 ## Not in the POC
 
@@ -34,6 +39,7 @@ User + Map UI
 - non-dry-run execution of any kind;
 - agent chat / LLM orchestration;
 - multi-vehicle, accounts, database, deployment;
+- public/remote Local Host exposure or broad CORS;
 - real-aircraft support.
 
 ## Next candidates

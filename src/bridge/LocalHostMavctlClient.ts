@@ -52,7 +52,7 @@ export interface LocalHostMavctlClientOptions {
   readonly baseUrl?: string;
   /** Test seam. */
   readonly fetchImpl?: typeof fetch;
-  /** Per-request timeout in ms. Default 30 s. */
+  /** Per-request timeout in ms. Default 35 s (host mavctl timeout is 30 s). */
   readonly timeoutMs?: number;
 }
 
@@ -68,7 +68,7 @@ export class LocalHostMavctlClient implements MavctlClient {
     this.fetchImpl =
       options.fetchImpl ??
       ((input, init) => globalThis.fetch(input, init));
-    this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.timeoutMs = options.timeoutMs ?? 35_000;
   }
 
   /** Health probe; throws `LocalHostError` when the host is unreachable. */

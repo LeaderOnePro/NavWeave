@@ -5,15 +5,25 @@ import type { VehicleStatus } from "../vehicle/types";
 export interface VehicleStatusPanelProps {
   mode: "mock" | "local";
   status: VehicleStatus;
+  /** Honest local-mode note, e.g. `status unavailable: reason=...`. */
+  note?: string | null;
 }
 
-export function VehicleStatusPanel({ mode, status }: VehicleStatusPanelProps) {
+export function VehicleStatusPanel({ mode, status, note }: VehicleStatusPanelProps) {
   return (
     <div className="panel" data-testid="vehicle-status-panel">
       <h2>Vehicle</h2>
       <p style={{ margin: "0 0 0.4rem" }}>
         Mode: <strong data-testid="bridge-mode">{mode === "mock" ? "Mock" : "Local dry-run"}</strong>
       </p>
+      {note !== undefined && note !== null && (
+        <p
+          data-testid="vehicle-status-note"
+          style={{ margin: "0 0 0.4rem", fontSize: "0.85rem", color: "#9aa4b2" }}
+        >
+          {note}
+        </p>
+      )}
       <ul className="waypoint-list" style={{ fontSize: "0.85rem" }}>
         <li data-testid="status-connected">
           connected: {status.connected ? "yes" : "no"}

@@ -39,9 +39,10 @@ mavctl 拥有执行侧：MAVLink、安全护栏、mission 线路协议与载具�
 | 全局高度 + 单航点 hold / acceptance radius 编辑 | 区域 survey / polygon 覆盖规划 |
 | 与 mavctl 规则一致的 Mission JSON v1 校验 | MAVLink 线路编码（永远不做——线路归 mavctl） |
 | JSON 预览 + 导入/导出（`mission.json`） | 执行类命令：非 dry-run 的 `mission upload`、`mission start`、`mission clear` |
-| mavctl dry-run 校验桥（默认 Mock，本地模式需显式开启） | 基于 health 的 gating、agent 聊天 / LLM 集成 |
+| mavctl dry-run 校验桥（默认 Mock；Local Dry-Run Mode 经回环 Local Host） | 基于 health 的 gating、agent 聊天 / LLM 集成 |
+| 仅回环 Local Host（`pnpm host`）：`/api/health`、status、telemetry、dry-run；其余 404/405 | 公网/远程暴露 Local Host、宽泛 CORS |
 | Mock 载具状态面板（明确标注 **Mode: Mock**） | 多用户、登录、数据库、云部署 |
-| 每屏可见的安全横幅 | 任何形式的真机支持 |
+| 每屏可见的安全横幅，包含精确的 Local Dry-Run 警告 | 任何形式的真机支持 |
 
 ## 安全声明
 
@@ -49,6 +50,9 @@ mavctl 拥有执行侧：MAVLink、安全护栏、mission 线路协议与载具�
 - **NavWeave 不控制真实飞机。** POC 仅面向 mock 数据与 SITL 规划工作流。
 - **NavWeave v0 不执行 upload/start。** 它导出 Mission JSON v1，并且只能
   通过显式开启的本地桥做 **dry-run 校验**。执行永远属于 mavctl。
+- **Local Host 仅绑定回环地址。** 默认 `127.0.0.1:43173`（或 `::1`），
+  仅开放四个 `/api` 路由，不发送 CORS 头，并拒绝非回环浏览器 Origin。
+  绝不可暴露到公网接口。
 - mavctl 的护栏、ACK 处理与 mission 协议是安全权威；NavWeave 刻意不
   重新实现其中任何一部分。
 
@@ -100,6 +104,7 @@ NavWeave 生成的正是 mavctl 消费的格式：
 
 ```bash
 pnpm install
+pnpm host        # Local Host（仅 dry-run）监听 127.0.0.1:43173
 pnpm dev         # 离线规划 UI：http://localhost:5173（Mock Mode）
 pnpm test        # Vitest 单元/组件测试
 pnpm lint        # ESLint（flat config）
@@ -107,17 +112,40 @@ pnpm typecheck   # tsc --noEmit（strict）
 pnpm build       # typecheck + 生产构建
 ```
 
-默认桥模式为 **Mock**——不会调用 mavctl 二进制。若要用本地 mavctl 审阅
-任务（仅 dry-run），在 bridge 面板显式开启 **Local dry-run mode**；此后
-NavWeave 只会对一个临时文件运行
-`mavctl mission upload <temp-file> --confirm --dry-run --json`，临时文件
-随后删除。任何内容都不会被上传。
+默认桥模式为 **Mock**——不会调用 mavctl 二进制，也不需要 host。若要用
+本地 mavctl 审阅任务（仅 dry-run），在另一个终端启动 Local Host
+（`pnpm host`），然后在 bridge 面板显式开启 **Local Dry-Run Mode**。
+浏览器只请求同源 `/api/*`，由 Vite 代理到回环 host。host 只会对临时
+`mission.json`（0600，随后删除）运行
+`mavctl mission upload <temp-file> --confirm --dry-run --json`。任何内容
+都不会被上传。host 不可用时 UI 显示 `reason=local_host_unavailable`。
+
+路由、错误与绑定契约见 [docs/LOCAL_HOST_BRIDGE.md](docs/LOCAL_HOST_BRIDGE.md)。
+
+## Local Host 桥
+
+Local Host 是一个小型 Node 进程，把现有的 dry-run-only
+`LocalMavctlClient` 暴露给浏览器：
+
+```text
+GET  /api/health
+GET  /api/mavctl/status
+GET  /api/mavctl/telemetry
+POST /api/mavctl/mission/dry-run      body: {"mission": <Mission JSON v1>}
+```
+
+其余路由一律 404/405。host 仅绑定 `127.0.0.1` / `::1`（默认
+`127.0.0.1:43173`），不发送 CORS 头，并拒绝非回环浏览器 Origin。浏览器
+bundle 绝不 import `node:child_process` 或其他 Node 内置模块；只有 host
+进程 import `LocalMavctlClient`。
 
 ## 与 mavctl 的关系
 
 - mavctl 是执行层，也是 schema 权威（见 [MAVCTL_CONTRACT.md](docs/MAVCTL_CONTRACT.md)）。
 - NavWeave 把 mavctl CLI 当作外部进程消费——从不链接 mavctl 代码、从不
   打开 MAVLink 连接、从不 import pymavlink。
+- Local Host 是唯一调用 mavctl 的进程；浏览器只通过 Vite `/api` 代理
+  使用同源 `fetch`。
 - mavctl 不存在时，NavWeave 在 Mock Mode 下仅用本地校验继续工作。
 
 ## 开发工作流
