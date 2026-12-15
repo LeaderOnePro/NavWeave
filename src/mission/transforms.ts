@@ -8,6 +8,7 @@
  * below).
  */
 import type { MissionV1, WaypointItem } from "./types";
+import { MISSION_MAX_ITEMS } from "./types";
 
 export interface PlannerHome {
   latDeg: number;
@@ -15,7 +16,7 @@ export interface PlannerHome {
 }
 
 export interface PlannerWaypoint {
-  /** Stable UI identity (nanoid-style); never serialized into the mission. */
+  /** Stable UI identity (UUID); never serialized into the mission. */
   readonly id: string;
   latDeg: number;
   lonDeg: number;
@@ -26,17 +27,71 @@ export interface PlannerWaypoint {
 
 export interface PlannerState {
   home: PlannerHome;
-  /** Vehicle marker (mock); distinct from home. */
+  /** Vehicle marker (mock/local); distinct from home. */
   vehiclePosition: PlannerHome;
   globalAltitudeM: number;
   waypoints: PlannerWaypoint[];
+  /** UI-only planning area annotation; never serialized into Mission JSON. */
+  planningArea?: PlannerHome[];
 }
 
-let counter = 0;
+/** A mission always includes takeoff + rtl around its waypoints. */
+export const MAX_PLANNER_WAYPOINTS = MISSION_MAX_ITEMS - 2;
+
+export function isValidPlannerLatitude(value: number): boolean {
+  return Number.isFinite(value) && value >= -90 && value <= 90;
+}
+
+export function isValidPlannerLongitude(value: number): boolean {
+  return Number.isFinite(value) && value >= -180 && value <= 180;
+}
+
+export function isValidPlannerAltitude(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
+}
+
+export function isValidPlannerNonNegative(value: number): boolean {
+  return Number.isFinite(value) && value >= 0;
+}
+
+let fallbackUuidCounter = 0;
+
+function randomUuid(): string {
+  const cryptoApi = globalThis.crypto;
+  if (
+    cryptoApi !== undefined &&
+    typeof cryptoApi.randomUUID === "function"
+  ) {
+    return cryptoApi.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (
+    cryptoApi !== undefined &&
+    typeof cryptoApi.getRandomValues === "function"
+  ) {
+    cryptoApi.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 export function makeWaypointId(): string {
-  counter += 1;
-  return `wp-${counter}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    return randomUuid();
+  } catch {
+    fallbackUuidCounter += 1;
+    return `00000000-0000-4000-8000-${fallbackUuidCounter
+      .toString(16)
+      .padStart(12, "0")}`;
+  }
 }
 
 /** Create a waypoint at a position using the planner's global altitude. */
@@ -130,6 +185,7 @@ export function createPlannerStateFromMission(
     vehiclePosition,
     globalAltitudeM,
     waypoints,
+    planningArea: [],
   };
 }
 
@@ -141,5 +197,6 @@ export function initialPlannerState(): PlannerState {
     vehiclePosition: { latDeg: home.latDeg, lonDeg: home.lonDeg },
     globalAltitudeM: 10,
     waypoints: [],
+    planningArea: [],
   };
 }
