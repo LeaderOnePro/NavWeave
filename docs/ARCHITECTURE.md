@@ -3,13 +3,15 @@
 ## Layering
 
 ```text
-User + Map UI
+User + Map UI (browser)
   → NavWeave planning state (React app state, pure transforms)
     → Mission JSON v1 (validated document)
-      → MavctlClient abstraction
-        → mavctl CLI (external process, opt-in, dry-run only)
-          → mavctl daemon
-            → ArduPilot
+      → same-origin /api/* (Vite dev proxy)
+        → Local Host (loopback 127.0.0.1:43173, dry-run only)
+          → MavctlClient abstraction (Mock default / local opt-in)
+            → mavctl CLI (external process, opt-in, dry-run only)
+              → mavctl daemon
+                → ArduPilot
 ```
 
 NavWeave terminates at the MavctlClient boundary. Everything below that line
@@ -24,6 +26,8 @@ NavWeave only owns:
 - **visualization** — the offline SVG canvas (grid, markers, polyline);
 - **preview** — the live JSON preview and the validation error panel;
 - **confirmation UX** — export flow, dry-run review panel, safety banners;
+- **Local Host** — the loopback-only HTTP bridge (`src/host/`) that exposes
+  the dry-run/read-only mavctl surface to the browser through four routes;
 - **future agent orchestration** — the reason a dedicated harness exists.
 
 mavctl owns:
@@ -47,8 +51,17 @@ src/
 │   ├── validation.ts   mavctl-mirroring semantic rules
 │   ├── serialize.ts    stable export formatting
 │   └── transforms.ts   planner state ⇄ mission document
-├── vehicle/      vehicle status types + mock vehicle state
+├── vehicle/      vehicle status types + mock/unknown vehicle state
 ├── bridge/       MavctlClient abstraction (Mock default, local opt-in)
+│   ├── LocalMavctlClient.ts      Node-only spawn bridge (host side)
+│   └── LocalHostMavctlClient.ts  browser-safe fetch client
+├── host/         loopback-only Local Host (Node-only)
+│   ├── main.ts        `pnpm host` entry point
+│   ├── server.ts      create/start, loopback bind policy
+│   ├── router.ts      the four routes, 404/405, origin policy
+│   ├── mavctlRunner.ts  status/telemetry/dry-run + error mapping
+│   ├── protocol.ts    browser-safe wire types
+│   └── config.ts      defaults + loopback helpers
 ├── components/   React presentation components
 ├── app/          page composition + planner state hooks
 └── main.tsx      entry point
@@ -60,8 +73,13 @@ src/
    are pure libraries, testable without a DOM.
 2. Only `src/bridge/LocalMavctlClient.ts` may touch `child_process`, and only
    for the allow-listed dry-run/status commands (see
-   [MAVCTL_CONTRACT.md](MAVCTL_CONTRACT.md)).
+   [MAVCTL_CONTRACT.md](MAVCTL_CONTRACT.md)). At runtime only the Local Host
+   imports it; browser modules use `fetch` and never import Node built-ins.
 3. Only `src/bridge/MockMavctlClient.ts` is wired into the UI by default;
-   switching to the local client requires an explicit user action.
+   switching to Local Dry-Run Mode requires an explicit user action.
 4. Validation in NavWeave is a **pre-check for UX** — mavctl re-validates
    everything server-side. NavWeave never claims a mission is "approved".
+5. The Local Host is loopback-only (`127.0.0.1` / `::1`, default
+   `127.0.0.1:43173`), serves exactly four routes, emits no CORS headers,
+   and rejects non-loopback browser origins. See
+   [LOCAL_HOST_BRIDGE.md](LOCAL_HOST_BRIDGE.md).

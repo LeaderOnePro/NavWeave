@@ -12,6 +12,7 @@ import { MissionMapCanvas } from "../components/MissionMapCanvas";
 import { MissionPreview } from "../components/MissionPreview";
 import { VehicleStatusPanel } from "../components/VehicleStatusPanel";
 import { WaypointList } from "../components/WaypointList";
+import { LocalHostMavctlClient } from "../bridge/LocalHostMavctlClient";
 import { MockMavctlClient } from "../bridge/MockMavctlClient";
 import type { BridgeMode, DryRunResult, MockScenario } from "../bridge/types";
 import {
@@ -21,7 +22,8 @@ import {
 } from "../mission/transforms";
 import { isMissionV1, validateMission } from "../mission/validation";
 import { serializeMission } from "../mission/serialize";
-import { createMockVehicleStatus } from "../vehicle/mockVehicle";
+import { UNKNOWN_VEHICLE_STATUS } from "../vehicle/unknown";
+import { useLocalHost } from "../hooks/useLocalHost";
 import { usePlanner } from "../hooks/usePlanner";
 
 export function App() {
@@ -32,9 +34,9 @@ export function App() {
   // Bridge state: Mock by default; Local dry-run is an explicit opt-in.
   const [bridgeMode, setBridgeMode] = useState<BridgeMode>("mock");
   const [mockScenario, setMockScenario] = useState<MockScenario>("pass");
-  const [localBinary, setLocalBinary] = useState("mavctl");
   const [dryRunResult, setDryRunResult] = useState<DryRunResult | null>(null);
   const [dryRunBusy, setDryRunBusy] = useState(false);
+  const localHost = useLocalHost(bridgeMode === "local");
 
   const mission = useMemo(
     () => createMissionFromPlannerState(planner.planner),
@@ -48,8 +50,21 @@ export function App() {
       // (not_connected renders disconnected) without an async useMemo.
       return new MockMavctlClient(mockScenario, planner.mockToggles).getStatusSync();
     }
-    return createMockVehicleStatus(planner.mockToggles);
-  }, [bridgeMode, mockScenario, planner.mockToggles]);
+    // Local mode never fabricates mock vehicle data: it shows the host's
+    // `mavctl status --json` result or an honest unknown state.
+    return localHost.status ?? UNKNOWN_VEHICLE_STATUS;
+  }, [bridgeMode, mockScenario, planner.mockToggles, localHost.status]);
+
+  const vehicleNote =
+    bridgeMode === "mock"
+      ? null
+      : localHost.busy
+        ? "loading status from the local host…"
+        : localHost.statusError !== null
+          ? `status unavailable: reason=${localHost.statusError.reason}`
+          : localHost.status === null
+            ? "status unavailable: reason=local_host_unavailable"
+            : null;
 
   const exportMission = () => {
     const blob = new Blob([`${json}\n`], { type: "application/json" });
@@ -98,10 +113,13 @@ export function App() {
   const runDryRun = async () => {
     setDryRunBusy(true);
     try {
-      // v0: the browser POC cannot spawn local processes. The Node-only
-      // LocalMavctlClient (see src/bridge/LocalMavctlClient.ts) is exercised
-      // by the unit suite; wiring it to a local host bridge is v0.x work.
-      const client = new MockMavctlClient(mockScenario, planner.mockToggles);
+      // Mock is the default. Local Dry-Run Mode goes through the loopback
+      // Local Host via same-origin /api/* — the browser never spawns
+      // processes and never imports Node built-ins.
+      const client =
+        bridgeMode === "mock"
+          ? new MockMavctlClient(mockScenario, planner.mockToggles)
+          : new LocalHostMavctlClient();
       const result = await client.validateMissionDryRun(mission);
       setDryRunResult(result);
     } catch (error) {
@@ -126,7 +144,7 @@ export function App() {
           NavWeave plans and reviews missions. mavctl executes them safely.
         </p>
       </header>
-      <SafetyBanner />
+      <SafetyBanner mode={bridgeMode} />
       <main className="app-main">
         <MissionMapCanvas
           home={planner.planner.home}
@@ -138,58 +156,64 @@ export function App() {
           onSelectWaypoint={planner.selectWaypoint}
         />
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", flex: 1 }}>
-          <VehicleStatusPanel mode={bridgeMode} status={vehicleStatus} />
-          <div className="panel" data-testid="mock-toggles-panel">
-            <h2>Mock state (development)</h2>
-            <label style={{ marginRight: "0.75rem" }}>
-              connected
-              <select
-                aria-label="mock connected toggle"
-                value={planner.mockToggles.connected ? "yes" : "no"}
-                onChange={(event) =>
-                  planner.setMockToggles({
-                    ...planner.mockToggles,
-                    connected: event.target.value === "yes",
-                  })
-                }
-              >
-                <option value="yes">connected</option>
-                <option value="no">disconnected</option>
-              </select>
-            </label>
-            <label style={{ marginRight: "0.75rem" }}>
-              gps
-              <select
-                aria-label="mock gps toggle"
-                value={planner.mockToggles.gpsReady ? "ready" : "unavailable"}
-                onChange={(event) =>
-                  planner.setMockToggles({
-                    ...planner.mockToggles,
-                    gpsReady: event.target.value === "ready",
-                  })
-                }
-              >
-                <option value="ready">rtk_fixed</option>
-                <option value="unavailable">no_gps</option>
-              </select>
-            </label>
-            <label>
-              health
-              <select
-                aria-label="mock health toggle"
-                value={planner.mockToggles.healthObserved ? "observed" : "unknown"}
-                onChange={(event) =>
-                  planner.setMockToggles({
-                    ...planner.mockToggles,
-                    healthObserved: event.target.value === "observed",
-                  })
-                }
-              >
-                <option value="observed">observed</option>
-                <option value="unknown">unknown</option>
-              </select>
-            </label>
-          </div>
+          <VehicleStatusPanel
+            mode={bridgeMode}
+            status={vehicleStatus}
+            note={vehicleNote}
+          />
+          {bridgeMode === "mock" && (
+            <div className="panel" data-testid="mock-toggles-panel">
+              <h2>Mock state (development)</h2>
+              <label style={{ marginRight: "0.75rem" }}>
+                connected
+                <select
+                  aria-label="mock connected toggle"
+                  value={planner.mockToggles.connected ? "yes" : "no"}
+                  onChange={(event) =>
+                    planner.setMockToggles({
+                      ...planner.mockToggles,
+                      connected: event.target.value === "yes",
+                    })
+                  }
+                >
+                  <option value="yes">connected</option>
+                  <option value="no">disconnected</option>
+                </select>
+              </label>
+              <label style={{ marginRight: "0.75rem" }}>
+                gps
+                <select
+                  aria-label="mock gps toggle"
+                  value={planner.mockToggles.gpsReady ? "ready" : "unavailable"}
+                  onChange={(event) =>
+                    planner.setMockToggles({
+                      ...planner.mockToggles,
+                      gpsReady: event.target.value === "ready",
+                    })
+                  }
+                >
+                  <option value="ready">rtk_fixed</option>
+                  <option value="unavailable">no_gps</option>
+                </select>
+              </label>
+              <label>
+                health
+                <select
+                  aria-label="mock health toggle"
+                  value={planner.mockToggles.healthObserved ? "observed" : "unknown"}
+                  onChange={(event) =>
+                    planner.setMockToggles({
+                      ...planner.mockToggles,
+                      healthObserved: event.target.value === "observed",
+                    })
+                  }
+                >
+                  <option value="observed">observed</option>
+                  <option value="unknown">unknown</option>
+                </select>
+              </label>
+            </div>
+          )}
           <WaypointList
             waypoints={planner.planner.waypoints}
             globalAltitudeM={planner.planner.globalAltitudeM}
@@ -206,17 +230,19 @@ export function App() {
           <DryRunPanel
             mode={bridgeMode}
             scenario={mockScenario}
-            binary={localBinary}
             isValidMission={issues.length === 0}
             busy={dryRunBusy}
-            localSpawnUnavailable={true}
+            hostBusy={localHost.busy}
+            hostHealth={localHost.health}
+            hostError={localHost.healthError}
+            statusError={localHost.statusError}
             result={dryRunResult}
             onModeChange={(next) => {
               setBridgeMode(next);
               setDryRunResult(null);
             }}
             onScenarioChange={setMockScenario}
-            onBinaryChange={setLocalBinary}
+            onRefreshHost={localHost.refresh}
             onRunDryRun={() => void runDryRun()}
           />
           <div className="panel" data-testid="export-import-panel">

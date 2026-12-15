@@ -7,6 +7,14 @@ export default defineConfig({
     // Local development only. NavWeave v0 is an offline planning POC.
     port: 5173,
     strictPort: false,
+    proxy: {
+      // Same-origin /api/* for the browser; the Local Host itself binds
+      // loopback only and is started separately with `pnpm host`.
+      "/api": {
+        target: "http://127.0.0.1:43173",
+        changeOrigin: false,
+      },
+    },
   },
   test: {
     environment: "jsdom",

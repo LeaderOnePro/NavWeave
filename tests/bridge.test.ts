@@ -4,10 +4,15 @@ import {
   assertAllowedMavctlArgs,
   buildDryRunUploadArgs,
   buildStatusArgs,
+  buildTelemetryArgs,
 } from "../src/bridge/argv";
 import { mapMavctlOutcome } from "../src/bridge/dryRun";
 import { MockMavctlClient } from "../src/bridge/MockMavctlClient";
-import { LocalMavctlClient, type SpawnFunction } from "../src/bridge/LocalMavctlClient";
+import {
+  LocalMavctlClient,
+  LocalMavctlExecutionError,
+  type SpawnFunction,
+} from "../src/bridge/LocalMavctlClient";
 import type { MissionV1 } from "../src/mission/types";
 import {
   createMissionFromPlannerState,
@@ -27,12 +32,15 @@ function validMission(): MissionV1 {
 // -- argv invariant -----------------------------------------------------------
 
 describe("mavctl argv invariant", () => {
+  const TEMP_MISSION = "/tmp/navweave-dryrun-test/mission.json";
+
   it("builds the exact allowed argv shapes", () => {
     expect(buildStatusArgs()).toEqual(["status", "--json"]);
-    expect(buildDryRunUploadArgs("/tmp/m.json")).toEqual([
+    expect(buildTelemetryArgs()).toEqual(["telemetry", "--json"]);
+    expect(buildDryRunUploadArgs(TEMP_MISSION)).toEqual([
       "mission",
       "upload",
-      "/tmp/m.json",
+      TEMP_MISSION,
       "--confirm",
       "--dry-run",
       "--json",
@@ -55,6 +63,225 @@ describe("mavctl argv invariant", () => {
     expect(() =>
       assertAllowedMavctlArgs(["mavctl", "mission", "upload", "m.json", "--dry-run", "--json"]),
     ).toThrow(/without --confirm/);
+  });
+
+  it("accepts the three exact allowlisted argv shapes", () => {
+    expect(() => assertAllowedMavctlArgs(["status", "--json"])).not.toThrow();
+    expect(() => assertAllowedMavctlArgs(["telemetry", "--json"])).not.toThrow();
+    expect(() =>
+      assertAllowedMavctlArgs([
+        "mission",
+        "upload",
+        TEMP_MISSION,
+        "--confirm",
+        "--dry-run",
+        "--json",
+      ]),
+    ).not.toThrow();
+  });
+
+  it("rejects extra flags on status and telemetry", () => {
+    expect(() =>
+      assertAllowedMavctlArgs(["status", "--json", "--extra"]),
+    ).toThrow(/allowlist/);
+    expect(() =>
+      assertAllowedMavctlArgs(["telemetry", "--json", "--verbose"]),
+    ).toThrow(/allowlist/);
+  });
+
+  it("rejects mission upload with missing --json or extra flags", () => {
+    expect(() =>
+      assertAllowedMavctlArgs([
+        "mission",
+        "upload",
+        TEMP_MISSION,
+        "--confirm",
+        "--dry-run",
+      ]),
+    ).toThrow(/allowlist/);
+    expect(() =>
+      assertAllowedMavctlArgs([
+        "mission",
+        "upload",
+        TEMP_MISSION,
+        "--confirm",
+        "--dry-run",
+        "--json",
+        "--force",
+      ]),
+    ).toThrow(/allowlist/);
+  });
+
+  it("rejects a mission file outside the bridge temp directory", () => {
+    for (const file of [
+      "/etc/passwd",
+      "/tmp/other/mission.json",
+      "navweave-dryrun-relative/mission.json",
+    ]) {
+      expect(() =>
+        assertAllowedMavctlArgs([
+          "mission",
+          "upload",
+          file,
+          "--confirm",
+          "--dry-run",
+          "--json",
+        ]),
+      ).toThrow(/temp mission/);
+    }
+    expect(() =>
+      assertAllowedMavctlArgs(
+        [
+          "mission",
+          "upload",
+          TEMP_MISSION,
+          "--confirm",
+          "--dry-run",
+          "--json",
+        ],
+        { expectedMissionFile: "/tmp/navweave-dryrun-other/mission.json" },
+      ),
+    ).toThrow(/does not match/);
+  });
+});
+
+interface InternalLocalClient {
+  run(args: string[], expectedMissionFile?: string): Promise<unknown>;
+}
+
+const TEMP_MISSION = "/tmp/navweave-dryrun-test/mission.json";
+
+describe("LocalMavctlClient execution boundary", () => {
+  it("rejects unauthorized calls before spawn", async () => {
+    const spawn = spawnOutcome();
+    const client = new LocalMavctlClient({ spawnImpl: spawn });
+    const internal = client as unknown as InternalLocalClient;
+    const forbidden: Array<[string[], string?]> = [
+      [["arm"]],
+      [["mission", "upload", TEMP_MISSION, "--confirm", "--json"]],
+      [
+        [
+          "mission",
+          "upload",
+          TEMP_MISSION,
+          "--confirm",
+          "--dry-run",
+          "--json",
+          "--force",
+        ],
+      ],
+      [["status", "--json", "--extra"]],
+      [["telemetry", "--json", "--verbose"]],
+      [
+        [
+          "mission",
+          "upload",
+          "/tmp/evil/mission.json",
+          "--confirm",
+          "--dry-run",
+          "--json",
+        ],
+      ],
+      [
+        [
+          "mission",
+          "upload",
+          TEMP_MISSION,
+          "--confirm",
+          "--dry-run",
+          "--json",
+        ],
+      ],
+      [
+        [
+          "mission",
+          "upload",
+          TEMP_MISSION,
+          "--confirm",
+          "--dry-run",
+          "--json",
+        ],
+        "/tmp/navweave-dryrun-other/mission.json",
+      ],
+    ];
+
+    for (const [args, expected] of forbidden) {
+      await expect(internal.run(args, expected)).rejects.toThrow();
+    }
+    expect(spawn as unknown as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
+  });
+
+  it("accepts the three allowlisted argv shapes at the execution boundary", async () => {
+    const spawn = spawnOutcome();
+    const client = new LocalMavctlClient({ spawnImpl: spawn });
+    const internal = client as unknown as InternalLocalClient;
+
+    await internal.run(["status", "--json"]);
+    await internal.run(["telemetry", "--json"]);
+    await internal.run(
+      [
+        "mission",
+        "upload",
+        TEMP_MISSION,
+        "--confirm",
+        "--dry-run",
+        "--json",
+      ],
+      TEMP_MISSION,
+    );
+
+    const mock = spawn as unknown as ReturnType<typeof vi.fn>;
+    expect(mock.mock.calls.map((call) => call[1])).toEqual([
+      ["status", "--json"],
+      ["telemetry", "--json"],
+      [
+        "mission",
+        "upload",
+        TEMP_MISSION,
+        "--confirm",
+        "--dry-run",
+        "--json",
+      ],
+    ]);
+  });
+
+  it("keeps the public entry points to the three bridge methods", () => {
+    const client = new LocalMavctlClient({ spawnImpl: spawnOutcome() });
+    expect(typeof client.getStatus).toBe("function");
+    expect(typeof client.getTelemetry).toBe("function");
+    expect(typeof client.validateMissionDryRun).toBe("function");
+    expect("invoke" in client).toBe(false);
+  });
+
+  it("falls back to mavctl when the configured binary is blank", async () => {
+    for (const binary of ["", "   "]) {
+      const spawn = spawnOutcome({
+        exitCode: 0,
+        stdout: JSON.stringify({ connected: true }),
+      });
+      const client = new LocalMavctlClient({ binary, spawnImpl: spawn });
+      await client.getStatus();
+      const mock = spawn as unknown as ReturnType<typeof vi.fn>;
+      expect(mock.mock.calls[0]?.[0]).toBe("mavctl");
+    }
+  });
+
+  it("does not echo the binary path in user-visible errors", async () => {
+    const secret = "/secret/location/mavctl";
+    const spawn = spawnOutcome({
+      spawnError: Object.assign(new Error(`spawn ${secret} ENOENT`), {
+        code: "ENOENT",
+      }),
+    });
+    const client = new LocalMavctlClient({ binary: secret, spawnImpl: spawn });
+
+    const dryRun = await client.validateMissionDryRun(validMission());
+    expect(dryRun.reason).toBe("mavctl_unavailable");
+    expect(dryRun.message).not.toContain(secret);
+
+    const error = await client.getStatus().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LocalMavctlExecutionError);
+    expect((error as Error).message).not.toContain(secret);
   });
 });
 
@@ -114,7 +341,7 @@ function spawnOutcome(overrides: Partial<{
   stdout: string;
   stderr: string;
   spawnError: Error | null;
-}>): SpawnFunction {
+}> = {}): SpawnFunction {
   return vi.fn().mockResolvedValue({
     exitCode: 0,
     stdout: "",

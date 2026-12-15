@@ -20,8 +20,20 @@ mavctl executes them safely.
   non-dry-run `mission upload`, `mission clear`, or `mission start`.
 - **Dry-run only bridge.** The only mavctl invocation NavWeave may perform is
   `mavctl mission upload <temp-file> --confirm --dry-run --json` (plus the
-  read-only `status --json` / `telemetry --json`). It must always be an
-  explicit opt-in (Local dry-run mode); the default is Mock Mode.
+  read-only `status --json` / `telemetry --json`). It is performed by the
+  loopback-only Local Host (`src/host/`) through `LocalMavctlClient`, and is
+  always an explicit opt-in (Local Dry-Run Mode); the default is Mock Mode.
+  The browser reaches the host only through same-origin `/api/*` (Vite dev
+  proxy) and must never import Node built-ins.
+- **Never expose Local Host on public interface.** The Local Host binds only
+  literal loopback addresses (`127.0.0.1` or `::1`, default
+  `127.0.0.1:43173`). Never bind `0.0.0.0`, `::`, or a non-loopback address,
+  never add broad CORS, and never put the host behind a public proxy.
+- **Never widen mavctl command allowlist without explicit owner review.**
+  The allowlist is exactly `status --json`, `telemetry --json`, and
+  `mission upload <file> --confirm --dry-run --json`. Any other verb or flag
+  — especially a non-dry-run upload or a flight command — requires explicit
+  owner review and an update to `docs/MAVCTL_CONTRACT.md`.
 - **Mock-first.** The POC must be fully demonstrable without mavctl
   installed, without a daemon, and without SITL.
 - **Do not reimplement mavctl safety/protocol logic.** Guards, ACK handling,

@@ -48,26 +48,40 @@ Error payloads follow mavctl's `{"error": {"code", "message", "detail":
 {"reason", "hint", ...}}}` shape; the bridge surfaces `reason`, `message`,
 and `hint` to the UI and renders `detail.checks` when present.
 
-## Browser POC limitation
+## Local Host bridge (v0.1)
 
-NavWeave v0 ships as a browser app; a browser cannot spawn local processes.
-`LocalMavctlClient` is therefore implemented as a **Node-only module**,
-fully covered by unit tests with a mocked spawn seam, and is not wired into
-the browser UI — selecting "Local dry-run mode" shows the warning and a
-disabled run button with `localSpawnUnavailable`. Wiring it to a small local
-host bridge is v0.x roadmap work (docs/ROADMAP.md).
+A browser cannot spawn local processes. NavWeave therefore ships a small
+loopback-only Node host (`src/host/`) that exposes the existing
+`LocalMavctlClient` through four routes. The browser calls same-origin
+`/api/*`; the Vite dev server proxies those requests to
+`http://127.0.0.1:43173`. See
+[LOCAL_HOST_BRIDGE.md](LOCAL_HOST_BRIDGE.md) for the full contract.
+
+```text
+GET  /api/health
+GET  /api/mavctl/status
+GET  /api/mavctl/telemetry
+POST /api/mavctl/mission/dry-run      body: {"mission": <Mission JSON v1>}
+```
+
+Every other route is 404/405. The host never emits CORS headers, rejects
+non-loopback browser origins, and binds only `127.0.0.1` or `::1`. It is
+the only process that imports `LocalMavctlClient`; the browser client
+(`src/bridge/LocalHostMavctlClient.ts`) uses `fetch` only.
 
 ## Local bridge rules (`LocalMavctlClient`)
 
 - spawn with an **argument array** (never a shell string);
-- the mission is written to a temporary file, deleted in `finally`, and
-  never retained;
+- `assertAllowedMavctlArgs` rejects every argv outside the allowlist;
+- the mission is written as `mission.json` (mode `0600`) in a fresh
+  temporary directory, deleted in `finally`, and never retained;
 - the binary location is opt-in configuration; when missing, the bridge
   returns `reason = "mavctl_unavailable"`,
   `hint = "install mavctl or switch to Mock Mode"`;
 - the daemon/SITL is **never** started by NavWeave;
-- the UI must show "Local dry-run mode" plus the warning that only
-  `--dry-run` is executed before the local client can be enabled.
+- the UI shows the Local Dry-Run Mode warning whenever the mode is active:
+  "Only `mavctl mission upload --confirm --dry-run --json` is permitted. No
+  mission is uploaded. No vehicle state is changed."
 
 ## Schema authority
 

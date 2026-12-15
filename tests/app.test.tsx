@@ -1,6 +1,11 @@
 import { StrictMode } from "react";
-import { fireEvent, render, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../src/app/App";
 
@@ -178,6 +183,237 @@ describe("planner edit interactions", () => {
 
     await waitFor(() => {
       expect(waypointAltitudeInput(2).value).toBe("7");
+    });
+  });
+});
+
+// -- Local Dry-Run Mode (fetch mocked; no child_process) ------------------------
+
+const EXACT_LOCAL_WARNING =
+  "Local Dry-Run Mode: Only mavctl mission upload --confirm --dry-run --json is permitted. No mission is uploaded. No vehicle state is changed.";
+
+const HEALTH_OK = {
+  mode: "local-host-dry-run",
+  host: "127.0.0.1",
+  dryRunOnly: true,
+  mavctlAvailable: true,
+  mavctlPath: null,
+};
+
+const STATUS_OK = {
+  connected: true,
+  armed: false,
+  flight_mode: "GUIDED",
+  gps: { fix_type: 6, fix_label: "rtk_fixed" },
+  home_position: null,
+  position: null,
+  health: { estimator: { status: "observed", age_s: 0.4 } },
+};
+
+const DRY_RUN_OK = {
+  ok: true,
+  exit_code: 0,
+  reason: null,
+  message: "dry-run passed",
+  hint: null,
+  checks: [],
+};
+
+type RouteHandler = (init?: RequestInit) => Response | Promise<Response>;
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(body),
+  } as unknown as Response;
+}
+
+function okRoutes(
+  overrides: Record<string, RouteHandler> = {},
+): Record<string, RouteHandler> {
+  return {
+    "/api/health": () => jsonResponse(HEALTH_OK),
+    "/api/mavctl/status": () =>
+      jsonResponse({ ok: true, status: STATUS_OK }),
+    "/api/mavctl/mission/dry-run": () =>
+      jsonResponse({ ok: true, result: DRY_RUN_OK }),
+    ...overrides,
+  };
+}
+
+function installFetch(
+  routes: Record<string, RouteHandler>,
+): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const raw =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      const path = new URL(raw, "http://localhost").pathname;
+      const handler = routes[path];
+      if (handler === undefined) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: { reason: "not_found", message: "no route", hint: "" },
+          },
+          404,
+        );
+      }
+      return handler(init);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("Local Dry-Run Mode", () => {
+  it("keeps Mock as default and shows the exact warning after switching", async () => {
+    installFetch(okRoutes());
+    render(<App />);
+
+    expect(document.querySelector('[data-testid="bridge-mode"]')?.textContent).toBe(
+      "Mock",
+    );
+    expect(
+      document.querySelector('[data-testid="mock-toggles-panel"]'),
+    ).not.toBeNull();
+
+    fireEvent.change(screen.getByLabelText("bridge mode"), {
+      target: { value: "local" },
+    });
+
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-testid="local-host-health"]')
+          ?.textContent,
+      ).toContain("mavctlAvailable=true");
+    });
+
+    expect(document.querySelector('[data-testid="bridge-mode"]')?.textContent).toBe(
+      "Local dry-run",
+    );
+    expect(
+      document.querySelector('[data-testid="mock-toggles-panel"]'),
+    ).toBeNull();
+    expect(
+      document.querySelector('[data-testid="safety-banner"]')?.textContent,
+    ).toContain(EXACT_LOCAL_WARNING);
+    expect(
+      document.querySelector('[data-testid="local-dry-run-warning"]')
+        ?.textContent,
+    ).toContain(EXACT_LOCAL_WARNING);
+  });
+
+  it("runs a local dry-run through /api and shows PASS", async () => {
+    const fetchMock = installFetch(okRoutes());
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText("bridge mode"), {
+      target: { value: "local" },
+    });
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-testid="local-host-health"]'),
+      ).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByTestId("run-dry-run-button"));
+
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-testid="dry-run-result"]')?.textContent,
+      ).toContain("PASS");
+    });
+
+    const dryRunCall = fetchMock.mock.calls.find((call) => {
+      const input = call[0] as RequestInfo | URL;
+      const raw =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      return (
+        new URL(raw, "http://localhost").pathname ===
+        "/api/mavctl/mission/dry-run"
+      );
+    });
+    expect(dryRunCall).toBeDefined();
+    expect(dryRunCall?.[1]).toMatchObject({ method: "POST" });
+  });
+
+  it("shows reason=local_host_unavailable when the host is down", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("fetch failed");
+      }),
+    );
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText("bridge mode"), {
+      target: { value: "local" },
+    });
+
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-testid="local-host-error"]')
+          ?.textContent,
+      ).toContain("reason=local_host_unavailable");
+    });
+    expect(
+      document.querySelector('[data-testid="vehicle-status-note"]')
+        ?.textContent,
+    ).toContain("reason=local_host_unavailable");
+
+    fireEvent.click(screen.getByTestId("run-dry-run-button"));
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-testid="dry-run-result"]')?.textContent,
+      ).toContain("reason=local_host_unavailable");
+    });
+  });
+
+  it("shows reason=mavctl_unavailable when mavctl is missing", async () => {
+    installFetch(
+      okRoutes({
+        "/api/health": () =>
+          jsonResponse({ ...HEALTH_OK, mavctlAvailable: false }),
+        "/api/mavctl/status": () =>
+          jsonResponse(
+            {
+              ok: false,
+              error: {
+                reason: "mavctl_unavailable",
+                message: "could not run mavctl",
+                hint: "install mavctl or switch to Mock Mode",
+              },
+            },
+            503,
+          ),
+      }),
+    );
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText("bridge mode"), {
+      target: { value: "local" },
+    });
+
+    await waitFor(() => {
+      expect(
+        document.querySelector(
+          '[data-testid="local-host-mavctl-unavailable"]',
+        ),
+      ).not.toBeNull();
     });
   });
 });

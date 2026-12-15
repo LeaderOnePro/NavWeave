@@ -8,7 +8,6 @@
  * - a missing binary surfaces reason = "mavctl_unavailable".
  */
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,10 +17,12 @@ import type { MissionV1 } from "../mission/types";
 import type { Telemetry, VehicleStatus } from "../vehicle/types";
 import { mapMavctlOutcome } from "./dryRun";
 import {
+  assertAllowedMavctlArgs,
   buildDryRunUploadArgs,
   buildStatusArgs,
   buildTelemetryArgs,
 } from "./argv";
+import { normalizeTelemetry, normalizeVehicleStatus } from "./normalize";
 import type { DryRunResult, MavctlClient } from "./types";
 
 export interface SpawnOutcome {
@@ -80,9 +81,23 @@ export interface LocalMavctlClientOptions {
   readonly spawnImpl?: SpawnFunction;
 }
 
-interface MavctlInvocation {
-  outcome: SpawnOutcome;
-  argv: string[];
+/** A status/telemetry invocation failed to start or exited non-zero. */
+export class LocalMavctlExecutionError extends Error {
+  constructor(
+    readonly context: "status" | "telemetry",
+    readonly outcome: SpawnOutcome,
+  ) {
+    super(`mavctl ${context} invocation failed`);
+    this.name = "LocalMavctlExecutionError";
+  }
+}
+
+/** mavctl exited 0 but its stdout was not a usable JSON object. */
+export class LocalMavctlInvalidOutputError extends Error {
+  constructor(readonly context: "status" | "telemetry") {
+    super(`mavctl ${context} returned invalid JSON`);
+    this.name = "LocalMavctlInvalidOutputError";
+  }
 }
 
 export class LocalMavctlClient implements MavctlClient {
@@ -93,45 +108,33 @@ export class LocalMavctlClient implements MavctlClient {
   private readonly spawnImpl: SpawnFunction;
 
   constructor(options: LocalMavctlClientOptions = {}) {
-    this.binary = options.binary ?? "mavctl";
+    this.binary = normalizeBinary(options.binary);
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.spawnImpl = options.spawnImpl ?? defaultSpawn;
   }
 
-  async run(binary: string, args: string[]): Promise<MavctlInvocation> {
-    const outcome = await this.spawnImpl(binary, args, this.timeoutMs);
-    return { outcome, argv: [binary, ...args] };
-  }
-
   async getStatus(): Promise<VehicleStatus> {
-    const args = buildStatusArgs();
-    const { outcome } = await this.run(this.binary, args);
-    if (outcome.spawnError !== null) {
-      throw new Error(this.unavailableMessage(outcome.spawnError));
+    const outcome = await this.run(buildStatusArgs());
+    if (outcome.spawnError !== null || outcome.exitCode !== 0) {
+      throw new LocalMavctlExecutionError("status", outcome);
     }
-    const parsed = JSON.parse(outcome.stdout) as Partial<VehicleStatus>;
-    return {
-      connected: parsed.connected ?? false,
-      armed: parsed.armed ?? null,
-      flight_mode: parsed.flight_mode ?? null,
-      gps: parsed.gps ?? null,
-      home_position: parsed.home_position ?? null,
-      position: parsed.position ?? null,
-      health:
-        parsed.health ?? {
-          estimator: { status: "unknown", age_s: null },
-        },
-    };
+    const parsed = parseJsonObject(outcome.stdout);
+    if (parsed === null) {
+      throw new LocalMavctlInvalidOutputError("status");
+    }
+    return normalizeVehicleStatus(parsed);
   }
 
   async getTelemetry(): Promise<Telemetry> {
-    const args = buildTelemetryArgs();
-    const { outcome } = await this.run(this.binary, args);
-    if (outcome.spawnError !== null) {
-      throw new Error(this.unavailableMessage(outcome.spawnError));
+    const outcome = await this.run(buildTelemetryArgs());
+    if (outcome.spawnError !== null || outcome.exitCode !== 0) {
+      throw new LocalMavctlExecutionError("telemetry", outcome);
     }
-    const parsed = JSON.parse(outcome.stdout) as Partial<Telemetry>;
-    return { position: parsed.position ?? null };
+    const parsed = parseJsonObject(outcome.stdout);
+    if (parsed === null) {
+      throw new LocalMavctlInvalidOutputError("telemetry");
+    }
+    return normalizeTelemetry(parsed);
   }
 
   /**
@@ -145,19 +148,18 @@ export class LocalMavctlClient implements MavctlClient {
     let missionFile: string | null = null;
     try {
       tempDir = await mkdtemp(path.join(tmpdir(), "navweave-dryrun-"));
-      missionFile = path.join(tempDir, `mission-${randomUUID()}.json`);
+      missionFile = path.join(tempDir, "mission.json");
       await writeFile(missionFile, serializeMission(mission), { mode: 0o600 });
 
       const args = buildDryRunUploadArgs(missionFile);
-      const { outcome } = await this.run(this.binary, args);
+      const outcome = await this.run(args, missionFile);
       if (outcome.spawnError !== null) {
-        const error = outcome.spawnError;
-        if (error.code === "ENOENT") {
+        if (outcome.spawnError.code === "ENOENT") {
           return {
             ok: false,
             exit_code: -1,
             reason: "mavctl_unavailable",
-            message: `could not run mavctl (${error.message})`,
+            message: "could not run mavctl: binary not found on the host",
             hint: "install mavctl or switch to Mock Mode",
             checks: [],
           };
@@ -166,7 +168,7 @@ export class LocalMavctlClient implements MavctlClient {
           ok: false,
           exit_code: -1,
           reason: "mavctl_spawn_failed",
-          message: `could not run mavctl: ${error.message}`,
+          message: "could not run mavctl: failed to start the host binary",
           hint: null,
           checks: [],
         };
@@ -184,7 +186,43 @@ export class LocalMavctlClient implements MavctlClient {
     }
   }
 
-  private unavailableMessage(error: NodeJS.ErrnoException): string {
-    return `could not run mavctl (${error.message})`;
+  /**
+   * Internal execution boundary. Enforces the exact allowlist immediately
+   * before spawn; mission uploads must use the exact temp file created by
+   * `validateMissionDryRun`.
+   */
+  private async run(
+    args: string[],
+    expectedMissionFile?: string,
+  ): Promise<SpawnOutcome> {
+    const options =
+      expectedMissionFile === undefined ? {} : { expectedMissionFile };
+    assertAllowedMavctlArgs(args, options);
+    if (isMissionUploadArgs(args) && expectedMissionFile === undefined) {
+      throw new Error(
+        "mission upload requires the exact temporary mission file created by the bridge",
+      );
+    }
+    return this.spawnImpl(this.binary, args, this.timeoutMs);
+  }
+}
+
+function normalizeBinary(binary: string | undefined): string {
+  const trimmed = binary?.trim() ?? "";
+  return trimmed === "" ? "mavctl" : trimmed;
+}
+
+function isMissionUploadArgs(args: readonly string[]): boolean {
+  return args[0] === "mission" && args[1] === "upload";
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const value = JSON.parse(text) as unknown;
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
   }
 }

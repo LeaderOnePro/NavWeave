@@ -40,9 +40,10 @@ guards, mission wire protocol, and vehicle safety.
 | Global altitude + per-waypoint hold / acceptance-radius editing | Area survey / polygon coverage planning |
 | Mission JSON v1 validation mirroring mavctl rules | MAVLink wire encoding (never — mavctl owns the wire) |
 | JSON preview + import/export (`mission.json`) | Execution: `mission upload` (non-dry-run), `mission start`, `mission clear` |
-| mavctl dry-run validation bridge (mock default, local opt-in) | Health-based gating, agent chat / LLM integration |
+| mavctl dry-run validation bridge (Mock default; Local Dry-Run Mode via loopback Local Host) | Health-based gating, agent chat / LLM integration |
+| Loopback-only Local Host (`pnpm host`): `/api/health`, status, telemetry, dry-run; 404/405 elsewhere | Public/remote Local Host exposure, broad CORS |
 | Mock vehicle status panel (clearly labelled **Mode: Mock**) | Multi-user, login, database, cloud deployment |
-| Safety banner on every screen | Real-aircraft support of any kind |
+| Safety banner on every screen, including the exact Local Dry-Run warning | Real-aircraft support of any kind |
 
 ## Safety statement
 
@@ -52,6 +53,10 @@ guards, mission wire protocol, and vehicle safety.
 - **NavWeave v0 does not execute upload/start.** It exports Mission JSON v1
   and can perform **dry-run validation only** through an explicit opt-in local
   bridge. mavctl remains required for execution.
+- **The Local Host is loopback-only.** It binds `127.0.0.1:43173` (or
+  `::1`), serves exactly four `/api` routes, emits no CORS headers, and
+  rejects non-loopback browser origins. Never expose it on a public
+  interface.
 - mavctl's guards, ACK handling, and mission protocol are the safety
   authority; NavWeave deliberately does not reimplement any of them.
 
@@ -104,6 +109,7 @@ Requires Node 20+ and [pnpm](https://pnpm.io).
 
 ```bash
 pnpm install
+pnpm host        # Local Host (dry-run only) on 127.0.0.1:43173
 pnpm dev         # offline planning UI at http://localhost:5173 (Mock Mode)
 pnpm test        # Vitest unit/component tests
 pnpm lint        # ESLint (flat config)
@@ -111,11 +117,43 @@ pnpm typecheck   # tsc --noEmit (strict)
 pnpm build       # typecheck + production build
 ```
 
-Default bridge mode is **Mock** — no mavctl binary is invoked. To review a
-mission against your local mavctl (dry-run only), enable **Local dry-run
-mode** in the bridge panel; NavWeave will then run
-`mavctl mission upload <temp-file> --confirm --dry-run --json` against a
-temporary file that is deleted afterwards. Nothing is ever uploaded.
+Default bridge mode is **Mock** — no mavctl binary is invoked and no host
+is needed. To review a mission against your local mavctl (dry-run only),
+start the Local Host in another terminal (`pnpm host`), then switch the
+bridge panel to **Local Dry-Run Mode**. The browser calls same-origin
+`/api/*`; Vite proxies those requests to the loopback host. The host runs
+only `mavctl mission upload <temp-file> --confirm --dry-run --json` against
+a temporary `mission.json` (mode `0600`, deleted afterwards). Nothing is
+ever uploaded. If the host is down the UI shows
+`reason=local_host_unavailable`.
+
+See [docs/LOCAL_HOST_BRIDGE.md](docs/LOCAL_HOST_BRIDGE.md) for the route,
+error and binding contract.
+
+## Local Host bridge
+
+The Local Host is a small Node process that exposes the existing
+dry-run-only `LocalMavctlClient` to the browser:
+
+```text
+GET  /api/health
+GET  /api/mavctl/status
+GET  /api/mavctl/telemetry
+POST /api/mavctl/mission/dry-run      body: {"mission": <Mission JSON v1>}
+```
+
+Every other route is 404/405. The host binds only `127.0.0.1` / `::1`
+(default `127.0.0.1:43173`), never emits CORS headers, and rejects
+non-loopback browser origins. The browser bundle never imports
+`node:child_process` or any other Node built-in; only the host process
+imports `LocalMavctlClient`.
+
+**Codespaces / port forwarding:** Codespaces is a development environment,
+not a real flight-control environment. The Vite UI port (usually `5173`)
+may only be forwarded as **Private**; never make it Public. The Local Host
+port `43173` must never be forwarded. The Local Host always binds only
+`127.0.0.1` / `::1`; do not run `vite --host 0.0.0.0` (or
+`pnpm dev --host`).
 
 ## Development workflow
 
@@ -128,6 +166,8 @@ bridge-mode matrix.
   (see [MAVCTL_CONTRACT.md](docs/MAVCTL_CONTRACT.md)).
 - NavWeave consumes the mavctl CLI as an external process — it never links
   mavctl code, never opens a MAVLink connection, and never imports pymavlink.
+- The Local Host is the only process that invokes mavctl; the browser only
+  uses same-origin `fetch` through the Vite `/api` proxy.
 - If mavctl is absent, NavWeave keeps working in Mock Mode with local
   validation only.
 

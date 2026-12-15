@@ -1,19 +1,22 @@
-/** Dry-run review panel: bridge mode selection, explicit local-mode
- * warning, and the normalized mavctl result (checks, reason, hint). */
+/** Dry-run review panel: bridge mode selection, the Local Dry-Run warning,
+ * Local Host health, and the normalized mavctl result (checks, reason, hint). */
+import type { LocalHostError } from "../bridge/LocalHostMavctlClient";
 import type { BridgeMode, DryRunResult, MockScenario } from "../bridge/types";
+import type { HostHealth } from "../host/protocol";
 
 export interface DryRunPanelProps {
   mode: BridgeMode;
   scenario: MockScenario;
-  binary: string;
   isValidMission: boolean;
   busy: boolean;
-  /** Browser POC: spawning mavctl needs the future local host bridge. */
-  localSpawnUnavailable?: boolean;
+  hostBusy: boolean;
+  hostHealth: HostHealth | null;
+  hostError: LocalHostError | null;
+  statusError: LocalHostError | null;
   result: DryRunResult | null;
   onModeChange(mode: BridgeMode): void;
   onScenarioChange(scenario: MockScenario): void;
-  onBinaryChange(binary: string): void;
+  onRefreshHost(): void;
   onRunDryRun(): void;
 }
 
@@ -28,14 +31,16 @@ const SCENARIOS: readonly MockScenario[] = [
 export function DryRunPanel({
   mode,
   scenario,
-  binary,
   isValidMission,
   busy,
-  localSpawnUnavailable = false,
+  hostBusy,
+  hostHealth,
+  hostError,
+  statusError,
   result,
   onModeChange,
   onScenarioChange,
-  onBinaryChange,
+  onRefreshHost,
   onRunDryRun,
 }: DryRunPanelProps) {
   return (
@@ -49,9 +54,10 @@ export function DryRunPanel({
           onChange={(event) => onModeChange(event.target.value as BridgeMode)}
         >
           <option value="mock">Mock (default)</option>
-          <option value="local">Local dry-run mode</option>
+          <option value="local">Local Dry-Run Mode</option>
         </select>
       </label>
+
       {mode === "local" ? (
         <>
           <p
@@ -59,19 +65,75 @@ export function DryRunPanel({
             style={{ margin: "0.4rem 0" }}
             data-testid="local-dry-run-warning"
           >
-            <strong>Local dry-run mode.</strong> This will only run
-            <code> mavctl mission upload --dry-run</code>. No mission is
-            uploaded and no vehicle state is changed.
+            <strong>Local Dry-Run Mode:</strong> Only{" "}
+            <code>mavctl mission upload --confirm --dry-run --json</code> is
+            permitted. No mission is uploaded. No vehicle state is changed.
           </p>
-          <label style={{ marginRight: "0.75rem" }}>
-            mavctl binary
-            <input
-              type="text"
-              value={binary}
-              aria-label="mavctl binary path"
-              onChange={(event) => onBinaryChange(event.target.value)}
-            />
-          </label>
+
+          <div data-testid="local-host-status" style={{ margin: "0.4rem 0" }}>
+            {hostBusy && (
+              <p
+                style={{ margin: "0.2rem 0", fontSize: "0.85rem", color: "#9aa4b2" }}
+                data-testid="local-host-checking"
+              >
+                checking local host…
+              </p>
+            )}
+            {!hostBusy && hostError !== null && (
+              <p
+                className="validation-list"
+                style={{ margin: "0.2rem 0" }}
+                data-testid="local-host-error"
+              >
+                reason={hostError.reason}: {hostError.message}
+                <span style={{ color: "#9aa4b2" }}> hint: {hostError.hint}</span>
+              </p>
+            )}
+            {!hostBusy && hostHealth !== null && (
+              <p
+                style={{ margin: "0.2rem 0", fontSize: "0.85rem" }}
+                data-testid="local-host-health"
+              >
+                local host <code>{hostHealth.host}</code> · dryRunOnly=
+                {String(hostHealth.dryRunOnly)} · mavctlAvailable=
+                {String(hostHealth.mavctlAvailable)}
+              </p>
+            )}
+            {!hostBusy && hostHealth !== null && !hostHealth.mavctlAvailable && (
+              <p
+                style={{ margin: "0.2rem 0", fontSize: "0.85rem", color: "#e5c07b" }}
+                data-testid="local-host-mavctl-unavailable"
+              >
+                reason=mavctl_unavailable · install mavctl or switch to Mock
+                Mode
+              </p>
+            )}
+            {!hostBusy &&
+              statusError !== null &&
+              hostHealth?.mavctlAvailable !== false && (
+                <p
+                  className="validation-list"
+                  style={{ margin: "0.2rem 0" }}
+                  data-testid="local-status-error"
+                >
+                  status unavailable: reason={statusError.reason}:{" "}
+                  {statusError.message}
+                </p>
+              )}
+            <button
+              type="button"
+              data-testid="refresh-host-button"
+              disabled={hostBusy}
+              onClick={onRefreshHost}
+            >
+              Re-check local host
+            </button>
+          </div>
+
+          <p style={{ margin: "0.2rem 0", fontSize: "0.8rem", color: "#9aa4b2" }}>
+            The mavctl binary is configured on the host process (
+            <code>NAVWEAVE_MAVCTL_BIN</code>), not by the browser.
+          </p>
         </>
       ) : (
         <label>
@@ -94,7 +156,7 @@ export function DryRunPanel({
         <button
           type="button"
           data-testid="run-dry-run-button"
-          disabled={!isValidMission || busy || (mode === "local" && localSpawnUnavailable)}
+          disabled={!isValidMission || busy || (mode === "local" && hostBusy)}
           onClick={onRunDryRun}
         >
           Run dry-run validation
@@ -103,16 +165,6 @@ export function DryRunPanel({
           <span style={{ color: "#e06c75", marginLeft: "0.5rem", fontSize: "0.85rem" }}>
             fix validation issues to enable
           </span>
-        )}
-        {mode === "local" && localSpawnUnavailable && (
-          <p
-            style={{ color: "#9aa4b2", margin: "0.3rem 0 0", fontSize: "0.85rem" }}
-            data-testid="local-spawn-unavailable"
-          >
-            Browser POC: spawning mavctl requires the future local host bridge.
-            The Node-side LocalMavctlClient is implemented and unit-tested; see
-            docs/ROADMAP.md.
-          </p>
         )}
       </div>
 

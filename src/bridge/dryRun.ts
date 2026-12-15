@@ -4,13 +4,14 @@
  */
 import type { DryRunCheck, DryRunResult } from "./types";
 
-interface MavctlErrorShape {
+export interface MavctlErrorShape {
   code?: number;
   message?: string;
   detail?: {
     reason?: string;
     hint?: string;
     checks?: DryRunCheck[];
+    [key: string]: unknown;
   };
 }
 
@@ -20,6 +21,22 @@ function parseJson(text: string): unknown | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Parse mavctl's structured stderr payload
+ * (`{"error": {"code", "message", "detail": {...}}}`). Returns null when
+ * stderr is not a structured error object.
+ */
+export function parseMavctlError(stderr: string): MavctlErrorShape | null {
+  const value = parseJson(stderr);
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const error = (value as { error?: unknown }).error;
+  return typeof error === "object" && error !== null
+    ? (error as MavctlErrorShape)
+    : null;
 }
 
 export function parseChecks(value: unknown): DryRunCheck[] {
@@ -56,11 +73,7 @@ export function mapMavctlOutcome(
     };
   }
 
-  const stderrValue = parseJson(stderr);
-  const error =
-    stderrValue !== null && typeof stderrValue === "object"
-      ? ((stderrValue as { error?: MavctlErrorShape }).error ?? null)
-      : null;
+  const error = parseMavctlError(stderr);
   if (error !== null) {
     return {
       ok: false,
