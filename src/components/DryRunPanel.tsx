@@ -1,8 +1,10 @@
 /** Dry-run review panel: bridge mode selection, the Local Dry-Run warning,
- * Local Host health, and the normalized mavctl result (checks, reason, hint). */
+ * Local Host health, validation errors/warnings, and the normalized mavctl
+ * result (checks, reason, message, hint, exit code). */
 import type { LocalHostError } from "../bridge/LocalHostMavctlClient";
 import type { BridgeMode, DryRunResult, MockScenario } from "../bridge/types";
 import type { HostHealth } from "../host/protocol";
+import type { MissionIssue } from "../mission/types";
 
 export interface DryRunPanelProps {
   mode: BridgeMode;
@@ -14,6 +16,10 @@ export interface DryRunPanelProps {
   hostError: LocalHostError | null;
   statusError: LocalHostError | null;
   result: DryRunResult | null;
+  /** Validation issues are shown before any result. */
+  validationIssues?: readonly MissionIssue[];
+  /** Non-blocking planner warnings (e.g. no waypoint items). */
+  warnings?: readonly string[];
   onModeChange(mode: BridgeMode): void;
   onScenarioChange(scenario: MockScenario): void;
   onRefreshHost(): void;
@@ -38,6 +44,8 @@ export function DryRunPanel({
   hostError,
   statusError,
   result,
+  validationIssues = [],
+  warnings = [],
   onModeChange,
   onScenarioChange,
   onRefreshHost,
@@ -68,6 +76,12 @@ export function DryRunPanel({
             <strong>Local Dry-Run Mode:</strong> Only{" "}
             <code>mavctl mission upload --confirm --dry-run --json</code> is
             permitted. No mission is uploaded. No vehicle state is changed.
+          </p>
+          <p
+            style={{ margin: "0.2rem 0", fontSize: "0.8rem", color: "#9aa4b2" }}
+            data-testid="local-dry-run-assurance"
+          >
+            No mission will be uploaded. No vehicle state will change.
           </p>
 
           <div data-testid="local-host-status" style={{ margin: "0.4rem 0" }}>
@@ -150,6 +164,29 @@ export function DryRunPanel({
             ))}
           </select>
         </label>
+      )}
+
+      {validationIssues.length > 0 && (
+        <div
+          className="validation-block"
+          data-testid="dry-run-validation-errors"
+        >
+          <strong>Mission validation errors:</strong>
+          <ul className="validation-list">
+            {validationIssues.map((issue) => (
+              <li key={`${issue.path}:${issue.message}`}>
+                {issue.path}: {issue.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <ul className="warning-list" data-testid="dry-run-warnings">
+          {warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
       )}
 
       <div style={{ marginTop: "0.5rem" }}>

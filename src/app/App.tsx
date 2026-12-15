@@ -1,24 +1,26 @@
-/** NavWeave planning app: canvas + waypoint editor + preview + export +
- * mavctl dry-run review (Mock default, local opt-in).
+/** NavWeave planning app: map planning workspace + waypoint editor +
+ * preview + export + mavctl dry-run review (Mock default, local opt-in).
  *
- * v0 scope: planning, validation, preview, export/import. The local bridge
- * is dry-run-only; see src/bridge/ and docs/MAVCTL_CONTRACT.md.
+ * v1 scope: spatial mission planning, validation, preview, export/import.
+ * The local bridge is dry-run-only; see src/bridge/ and
+ * docs/MAVCTL_CONTRACT.md. This UI never executes flight commands.
  */
 import { useMemo, useRef, useState } from "react";
 
 import { DryRunPanel } from "../components/DryRunPanel";
 import { SafetyBanner } from "../components/SafetyBanner";
-import { MissionMapCanvas } from "../components/MissionMapCanvas";
 import { MissionPreview } from "../components/MissionPreview";
 import { VehicleStatusPanel } from "../components/VehicleStatusPanel";
 import { WaypointList } from "../components/WaypointList";
 import { LocalHostMavctlClient } from "../bridge/LocalHostMavctlClient";
 import { MockMavctlClient } from "../bridge/MockMavctlClient";
 import type { BridgeMode, DryRunResult, MockScenario } from "../bridge/types";
+import { PlanningMap } from "../map/PlanningMap";
+import { toGeoPoint } from "../map/geo";
+import { resolveReferenceOrigin } from "../map/viewport";
 import {
   createMissionFromPlannerState,
   createPlannerStateFromMission,
-  initialPlannerState,
 } from "../mission/transforms";
 import { isMissionV1, validateMission } from "../mission/validation";
 import { serializeMission } from "../mission/serialize";
@@ -44,6 +46,13 @@ export function App() {
   );
   const issues = useMemo(() => validateMission(mission), [mission]);
   const json = useMemo(() => serializeMission(mission), [mission]);
+  const warnings = useMemo(
+    () =>
+      planner.planner.waypoints.length === 0
+        ? ["Mission has no waypoint items."]
+        : [],
+    [planner.planner.waypoints.length],
+  );
   const vehicleStatus = useMemo(() => {
     if (bridgeMode === "mock") {
       // Sync accessor: the mock client's status honors the scenario
@@ -55,6 +64,19 @@ export function App() {
     return localHost.status ?? UNKNOWN_VEHICLE_STATUS;
   }, [bridgeMode, mockScenario, planner.mockToggles, localHost.status]);
 
+  const referenceOrigin = useMemo(
+    () =>
+      resolveReferenceOrigin({
+        mode: bridgeMode,
+        homePosition: toGeoPoint(vehicleStatus.home_position),
+      }),
+    [bridgeMode, vehicleStatus.home_position],
+  );
+  const vehiclePosition = useMemo(
+    () => toGeoPoint(vehicleStatus.position),
+    [vehicleStatus.position],
+  );
+
   const vehicleNote =
     bridgeMode === "mock"
       ? null
@@ -64,7 +86,9 @@ export function App() {
           ? `status unavailable: reason=${localHost.statusError.reason}`
           : localHost.status === null
             ? "status unavailable: reason=local_host_unavailable"
-            : null;
+            : localHost.telemetryError !== null
+              ? `telemetry unavailable: reason=${localHost.telemetryError.reason}`
+              : null;
 
   const exportMission = () => {
     const blob = new Blob([`${json}\n`], { type: "application/json" });
@@ -103,14 +127,18 @@ export function App() {
       return;
     }
     setImportError(null);
-    const home = initialPlannerState().home;
-    planner.setHome(home);
-    const restored = createPlannerStateFromMission(parsed, home);
+    const restored = createPlannerStateFromMission(parsed, referenceOrigin.point);
+    planner.setHome(referenceOrigin.point);
     planner.setGlobalAltitude(restored.globalAltitudeM);
     planner.replaceWaypoints(restored.waypoints);
   };
 
   const runDryRun = async () => {
+    // Invalid missions never reach the bridge; validation errors take
+    // priority in the UI and the button is disabled.
+    if (issues.length > 0) {
+      return;
+    }
     setDryRunBusy(true);
     try {
       // Mock is the default. Local Dry-Run Mode goes through the loopback
@@ -146,20 +174,29 @@ export function App() {
       </header>
       <SafetyBanner mode={bridgeMode} />
       <main className="app-main">
-        <MissionMapCanvas
-          home={planner.planner.home}
-          vehiclePosition={planner.planner.vehiclePosition}
+        <PlanningMap
+          home={referenceOrigin.point}
+          referenceOriginLabel={referenceOrigin.label}
+          vehiclePosition={vehiclePosition}
           waypoints={planner.planner.waypoints}
           selectedWaypointId={planner.selectedWaypointId}
-          pixelsPerMetre={1.2}
+          planningArea={planner.planner.planningArea ?? []}
           onAddWaypoint={planner.addWaypointAt}
           onSelectWaypoint={planner.selectWaypoint}
+          onDeleteWaypoint={planner.deleteWaypoint}
+          onMoveWaypoint={(id, latDeg, lonDeg) =>
+            planner.updateWaypoint(id, { latDeg, lonDeg })
+          }
+          onAddAreaPoint={planner.addAreaPoint}
+          onClearArea={planner.clearArea}
         />
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", flex: 1 }}>
           <VehicleStatusPanel
             mode={bridgeMode}
             status={vehicleStatus}
             note={vehicleNote}
+            onRefresh={bridgeMode === "local" ? localHost.refresh : undefined}
+            refreshing={localHost.busy}
           />
           {bridgeMode === "mock" && (
             <div className="panel" data-testid="mock-toggles-panel">
@@ -200,15 +237,24 @@ export function App() {
                 health
                 <select
                   aria-label="mock health toggle"
-                  value={planner.mockToggles.healthObserved ? "observed" : "unknown"}
-                  onChange={(event) =>
+                  value={
+                    !planner.mockToggles.healthObserved
+                      ? "unknown"
+                      : planner.mockToggles.healthStale === true
+                        ? "stale"
+                        : "observed"
+                  }
+                  onChange={(event) => {
+                    const value = event.target.value;
                     planner.setMockToggles({
                       ...planner.mockToggles,
-                      healthObserved: event.target.value === "observed",
-                    })
-                  }
+                      healthObserved: value !== "unknown",
+                      healthStale: value === "stale",
+                    });
+                  }}
                 >
                   <option value="observed">observed</option>
+                  <option value="stale">stale</option>
                   <option value="unknown">unknown</option>
                 </select>
               </label>
@@ -218,7 +264,11 @@ export function App() {
             waypoints={planner.planner.waypoints}
             globalAltitudeM={planner.planner.globalAltitudeM}
             selectedWaypointId={planner.selectedWaypointId}
+            onSelect={planner.selectWaypoint}
             onGlobalAltitudeChange={planner.setGlobalAltitude}
+            onLatLonChange={(id, latDeg, lonDeg) =>
+              planner.updateWaypoint(id, { latDeg, lonDeg })
+            }
             onAltitudeChange={(id, altitudeM) => planner.updateWaypoint(id, { altitudeM })}
             onHoldChange={(id, holdS) => planner.updateWaypoint(id, { holdS })}
             onAcceptRadiusChange={(id, acceptRadiusM) =>
@@ -237,6 +287,8 @@ export function App() {
             hostError={localHost.healthError}
             statusError={localHost.statusError}
             result={dryRunResult}
+            validationIssues={issues}
+            warnings={warnings}
             onModeChange={(next) => {
               setBridgeMode(next);
               setDryRunResult(null);
@@ -277,7 +329,7 @@ export function App() {
               </p>
             )}
           </div>
-          <MissionPreview json={json} issues={issues} />
+          <MissionPreview json={json} issues={issues} warnings={warnings} />
         </div>
       </main>
     </div>

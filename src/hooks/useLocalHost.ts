@@ -1,7 +1,10 @@
 /**
  * Local Host health/status probe for the browser Local Dry-Run Mode.
  * Requests are same-origin `/api/*` (Vite dev proxy) and never spawn a
- * process from the browser.
+ * process from the browser. Status comes from `/api/mavctl/status` and
+ * telemetry from `/api/mavctl/telemetry`; a telemetry failure does not
+ * fabricate data — the status is shown as returned, or an honest unknown
+ * state is used when status itself is unavailable.
  */
 import { useCallback, useEffect, useState } from "react";
 
@@ -11,13 +14,15 @@ import {
   LocalHostMavctlClient,
 } from "../bridge/LocalHostMavctlClient";
 import type { HostHealth } from "../host/protocol";
-import type { VehicleStatus } from "../vehicle/types";
+import type { Telemetry, VehicleStatus } from "../vehicle/types";
 
 export interface UseLocalHostResult {
   health: HostHealth | null;
   healthError: LocalHostError | null;
   status: VehicleStatus | null;
   statusError: LocalHostError | null;
+  telemetry: Telemetry | null;
+  telemetryError: LocalHostError | null;
   busy: boolean;
   refresh(): void;
 }
@@ -28,6 +33,10 @@ export function useLocalHost(active: boolean): UseLocalHostResult {
   const [healthError, setHealthError] = useState<LocalHostError | null>(null);
   const [status, setStatus] = useState<VehicleStatus | null>(null);
   const [statusError, setStatusError] = useState<LocalHostError | null>(null);
+  const [telemetry, setTelemetry] = useState<Telemetry | null>(null);
+  const [telemetryError, setTelemetryError] = useState<LocalHostError | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -36,6 +45,8 @@ export function useLocalHost(active: boolean): UseLocalHostResult {
       setHealthError(null);
       setStatus(null);
       setStatusError(null);
+      setTelemetry(null);
+      setTelemetryError(null);
       setBusy(false);
       return;
     }
@@ -45,6 +56,7 @@ export function useLocalHost(active: boolean): UseLocalHostResult {
     setBusy(true);
     setHealthError(null);
     setStatusError(null);
+    setTelemetryError(null);
 
     void (async () => {
       try {
@@ -53,21 +65,41 @@ export function useLocalHost(active: boolean): UseLocalHostResult {
           return;
         }
         setHealth(nextHealth);
-        try {
-          const nextStatus = await client.getStatus();
-          if (!cancelled) {
-            setStatus(nextStatus);
-          }
-        } catch (error) {
-          if (!cancelled) {
-            setStatus(null);
-            setStatusError(toLocalHostError(error));
-          }
+
+        const [statusResult, telemetryResult] = await Promise.allSettled([
+          client.getStatus(),
+          client.getTelemetry(),
+        ]);
+        if (cancelled) {
+          return;
+        }
+
+        let nextTelemetry: Telemetry | null = null;
+        if (telemetryResult.status === "fulfilled") {
+          nextTelemetry = telemetryResult.value;
+          setTelemetry(nextTelemetry);
+          setTelemetryError(null);
+        } else {
+          setTelemetry(null);
+          setTelemetryError(toLocalHostError(telemetryResult.reason));
+        }
+
+        if (statusResult.status === "fulfilled") {
+          const baseStatus = statusResult.value;
+          // Telemetry is a fallback for a missing status position; status
+          // fields are never invented when the host did not provide them.
+          const position = baseStatus.position ?? nextTelemetry?.position ?? null;
+          setStatus({ ...baseStatus, position });
+          setStatusError(null);
+        } else {
+          setStatus(null);
+          setStatusError(toLocalHostError(statusResult.reason));
         }
       } catch (error) {
         if (!cancelled) {
           setHealth(null);
           setStatus(null);
+          setTelemetry(null);
           setHealthError(toLocalHostError(error));
         }
       } finally {
@@ -86,7 +118,16 @@ export function useLocalHost(active: boolean): UseLocalHostResult {
     setRefreshToken((token) => token + 1);
   }, []);
 
-  return { health, healthError, status, statusError, busy, refresh };
+  return {
+    health,
+    healthError,
+    status,
+    statusError,
+    telemetry,
+    telemetryError,
+    busy,
+    refresh,
+  };
 }
 
 function toLocalHostError(error: unknown): LocalHostError {

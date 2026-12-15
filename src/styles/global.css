@@ -133,9 +133,117 @@ ul.waypoint-list li {
 }
 
 .map-svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
   border: 1px solid #333a45;
   border-radius: 6px;
   background: #0f1217;
   touch-action: none;
   user-select: none;
+}
+
+.planning-map-panel {
+  flex: 0 1 600px;
+  min-width: 0;
+}
+
+.planning-map-toolbar,
+.map-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.planning-map-toolbar {
+  margin-bottom: 0.35rem;
+}
+
+.map-readout {
+  color: #9aa4b2;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-annotation-note {
+  color: #9aa4b2;
+  font-size: 0.8rem;
+  margin: 0 0 0.35rem;
+}
+
+.map-tile-warning {
+  color: #e5c07b;
+  font-size: 0.82rem;
+  margin: 0 0 0.35rem;
+}
+
+.map-tile-fallback {
+  color: #e06c75;
+  font-size: 0.82rem;
+  margin: 0 0 0.35rem;
+}
+
+.offline-map,
+.leaflet-map-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.map-origin-label {
+  color: #9aa4b2;
+  font-size: 0.8rem;
+}
+
+.leaflet-map {
+  border: 1px solid #333a45;
+  border-radius: 6px;
+  background: #0f1217;
+}
+
+.navweave-map-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #14171c;
+  border-radius: 50%;
+  color: #14171c;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.navweave-home-icon {
+  background: #98c379;
+  border-radius: 3px;
+}
+
+.navweave-vehicle-icon {
+  background: #e5c07b;
+}
+
+.navweave-waypoint-icon {
+  background: #61afef;
+}
+
+.navweave-waypoint-icon.selected {
+  background: #c678dd;
+}
+
+.warning-list {
+  margin: 0 0 0.4rem;
+  padding: 0;
+  list-style: none;
+  color: #e5c07b;
+  font-size: 0.85rem;
+}
+
+.validation-block {
+  margin: 0.4rem 0;
+  font-size: 0.85rem;
+}
+
+.status-list li {
+  flex-wrap: wrap;
 }

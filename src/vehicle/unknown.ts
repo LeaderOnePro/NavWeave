@@ -12,6 +12,10 @@ export const UNKNOWN_VEHICLE_STATUS: VehicleStatus = {
   gps: null,
   home_position: null,
   position: null,
+  relative_altitude_m: null,
+  battery: null,
+  prearm: null,
+  mission: null,
   health: {
     estimator: { status: "unknown", age_s: null },
   },
