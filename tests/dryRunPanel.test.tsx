@@ -165,4 +165,56 @@ describe("DryRunPanel", () => {
       "reason=mavctl_unavailable",
     );
   });
+
+  it("shows validation errors first, warnings, and disables dry-run for invalid missions", () => {
+    const { getByTestId, getByText } = render(
+      <DryRunPanel
+        {...BASE}
+        isValidMission={false}
+        validationIssues={[
+          { path: "items[0].type", message: "first mission item must be 'takeoff'" },
+        ]}
+        warnings={["Mission has no waypoint items."]}
+      />,
+    );
+    const errors = getByTestId("dry-run-validation-errors");
+    expect(errors.textContent).toContain("items[0].type");
+    expect(errors.textContent).toContain("first mission item must be 'takeoff'");
+    expect(getByTestId("dry-run-warnings").textContent).toContain(
+      "Mission has no waypoint items.",
+    );
+    expect((getByTestId("run-dry-run-button") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(getByText(/fix validation issues to enable/)).toBeTruthy();
+  });
+
+  it("shows reason/message/hint/checks/exit code in Local Dry-Run Mode too", () => {
+    const result: DryRunResult = {
+      ok: false,
+      exit_code: 4,
+      reason: "not_connected",
+      message: "vehicle not connected (no recent heartbeat)",
+      hint: "start mavctl against a vehicle/SITL endpoint or stay in Mock Mode",
+      checks: [{ name: "connected", passed: false, detail: "no heartbeat" }],
+    };
+    const { getByTestId } = render(
+      <DryRunPanel
+        {...BASE}
+        mode="local"
+        hostHealth={HEALTH}
+        result={result}
+      />,
+    );
+    const panel = getByTestId("dry-run-result").textContent ?? "";
+    expect(panel).toContain("REJECTED");
+    expect(panel).toContain("exit=4");
+    expect(panel).toContain("reason=not_connected");
+    expect(panel).toContain("vehicle not connected");
+    expect(panel).toContain("start mavctl against a vehicle/SITL endpoint");
+    expect(panel).toContain("connected: no heartbeat");
+    expect(getByTestId("local-dry-run-assurance").textContent).toContain(
+      "No mission will be uploaded. No vehicle state will change.",
+    );
+  });
 });
