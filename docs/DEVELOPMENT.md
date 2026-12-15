@@ -29,14 +29,32 @@ All four gates (lint, typecheck, test, build) must pass before every commit.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the layering and the ownership
 split with mavctl. The short version:
 
-- `src/mission/` — pure Mission JSON v1 library (no React, no DOM);
+- `src/mission/` — pure Mission JSON v1 library (no React, no DOM, no
+  Leaflet);
 - `src/vehicle/` — vehicle status types + deterministic mock state;
+- `src/map/` — offline-first planning map abstraction: coordinate/geo helpers,
+  viewport + reference origin selection, layer builders, tile policy,
+  `OfflinePlanningCanvas` (primary), optional `LeafletPlanningMap`, and
+  `PlanningMap` (mode switch + tile-failure fallback);
 - `src/bridge/` — the only mavctl-facing layer; Mock by default,
   Node-only local client behind the argv dry-run invariant, plus a
   browser-safe fetch client for the Local Host;
 - `src/host/` — the loopback-only Local Host (four `/api` routes,
   health/error envelopes, allowlisted mavctl runner);
 - `src/components/`, `src/app/`, `src/hooks/` — React planning UI.
+
+## Map planning modes
+
+| Map mode | What it does | Network |
+| --- | --- | --- |
+| **Offline coordinate canvas** (default) | local ENU-like grid, home / current vehicle / waypoint markers, route preview, click/drag/delete/reorder, zoom/fit, UI-only planning area annotation | none |
+| **Online tiles** (explicit opt-in) | Leaflet adapter + public OpenStreetMap tile layer; falls back to the offline canvas on tile failure | browser tile requests only |
+
+The map is a planning UI, not an execution UI. Planning area annotations are
+UI-only and are never serialized into Mission JSON. There are no map API keys,
+no tile prefetching/bulk caching, no browser geolocation requests, and no
+survey/coverage route planner. `src/mission/` and `src/bridge/` must never
+import Leaflet.
 
 ## Bridge modes
 
@@ -92,6 +110,12 @@ environment.
   never call the real mavctl binary;
 - `tests/app.test.tsx` mocks `fetch` for Local Dry-Run Mode; no
   `child_process` is involved in the browser tests;
+- map tests cover geo/viewport math, the offline canvas, the Leaflet adapter
+  with mocked map/tile layer components (no network), tile-failure fallback,
+  planner interactions, vehicle/health freshness, and dry-run UX;
+- static boundary tests assert Leaflet never enters `src/mission/` or
+  `src/bridge/`, and map components never import mavctl clients or
+  `child_process`;
 - clocks are faked where relevant; no sleeps.
 
 ## Publishing checklist (for maintainers)

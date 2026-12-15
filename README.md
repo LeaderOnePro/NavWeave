@@ -31,34 +31,57 @@ guards, mission wire protocol, and vehicle safety.
 └──────────────────────────────┘
 ```
 
-## Status: POC (v0), Mock/SITL planning only
+## Status: POC (v1), map planning + Mock/SITL dry-run only
 
 | Implemented | Not implemented |
 | --- | --- |
-| Offline SVG mission canvas (grid, home/vehicle/waypoint markers, route polyline) | Online map tiles / satellite imagery / map search |
-| Click-to-add waypoint, select, delete, reorder (buttons) | Drag-sort waypoints |
-| Global altitude + per-waypoint hold / acceptance-radius editing | Area survey / polygon coverage planning |
+| Offline-first coordinate planning map (local ENU grid, home/vehicle/waypoint markers, route preview, zoom/fit) | Real upload/start UI, mission clear, or any flight command |
+| Click-to-add, select, drag, delete, reorder waypoints; global altitude + per-waypoint hold / acceptance-radius editing | Survey planner / polygon coverage routes / lawnmower paths |
+| UI-only planning area annotation (never serialized or uploaded) | Map search / full online map product |
+| Optional OpenStreetMap tile layer (explicit opt-in; offline canvas is the default and fallback) | Commercial map SDKs, map API keys, tile prefetching/caching |
 | Mission JSON v1 validation mirroring mavctl rules | MAVLink wire encoding (never — mavctl owns the wire) |
-| JSON preview + import/export (`mission.json`) | Execution: `mission upload` (non-dry-run), `mission start`, `mission clear` |
-| mavctl dry-run validation bridge (Mock default; Local Dry-Run Mode via loopback Local Host) | Health-based gating, agent chat / LLM integration |
-| Loopback-only Local Host (`pnpm host`): `/api/health`, status, telemetry, dry-run; 404/405 elsewhere | Public/remote Local Host exposure, broad CORS |
-| Mock vehicle status panel (clearly labelled **Mode: Mock**) | Multi-user, login, database, cloud deployment |
-| Safety banner on every screen, including the exact Local Dry-Run warning | Real-aircraft support of any kind |
+| JSON preview + import/export (`mission.json`) | Health-based gating, agent chat / LLM / RL integration |
+| mavctl dry-run validation bridge (Mock default; Local Dry-Run Mode via loopback Local Host) | Public/remote Local Host exposure, broad CORS |
+| Loopback-only Local Host (`pnpm host`): `/api/health`, status, telemetry, dry-run; 404/405 elsewhere | Multi-user, login, database, cloud deployment |
+| Vehicle/health info panel (freshness shown as fresh / stale / never observed; Mock toggles) | Real-aircraft support of any kind |
+| Safety banner on every screen, including the exact Local Dry-Run warning | — |
 
 ## Safety statement
 
 - **NavWeave does not directly talk MAVLink** and does not import pymavlink.
 - **NavWeave does not control a real aircraft.** The POC targets mock data and
   SITL planning workflows only.
-- **NavWeave v0 does not execute upload/start.** It exports Mission JSON v1
+- **NavWeave v1 does not execute upload/start.** It exports Mission JSON v1
   and can perform **dry-run validation only** through an explicit opt-in local
   bridge. mavctl remains required for execution.
-- **The Local Host is loopback-only.** It binds `127.0.0.1:43173` (or
-  `::1`), serves exactly four `/api` routes, emits no CORS headers, and
-  rejects non-loopback browser origins. Never expose it on a public
-  interface.
+- **The map is a planning UI, not an execution UI.** Clicking, dragging, and
+  annotating only read/write planner state. Planning area annotations are
+  UI-only: they are not a survey planner, are not serialized into Mission JSON,
+  and are not uploaded.
+- **The Local Host is loopback-only and dry-run-only.** It binds
+  `127.0.0.1:43173` (or `::1`), serves exactly four `/api` routes, emits no
+  CORS headers, and rejects non-loopback browser origins. Never expose it on a
+  public interface.
 - mavctl's guards, ACK handling, and mission protocol are the safety
   authority; NavWeave deliberately does not reimplement any of them.
+
+## Map Planning POC v1
+
+- **Offline-first by default.** The primary planning surface is an offline
+  coordinate canvas (local ENU-like grid) with home, current vehicle, waypoint,
+  route preview, planning area annotation, and zoom/fit controls. It has no
+  network dependency and no browser geolocation permission request.
+- **Optional online tiles.** The UI can explicitly opt into public
+  OpenStreetMap tiles (`Online tiles are optional and may require network
+  access.`). There are no map API keys or tokens, no tile prefetching or bulk
+  caching, and tile failures automatically fall back to the offline canvas.
+- **Reference origin.** Local Dry-Run Mode uses the Local Host `mavctl` home
+  when available; Mock Mode uses the Canberra SITL home; with no home the map
+  uses a clearly labelled fixed mock origin.
+- **Mission JSON v1 remains authoritative.** The planner cannot enter a
+  Mission JSON v1 invalid state through UI edits; deleting the last waypoint
+  keeps `takeoff` + `rtl` and displays `Mission has no waypoint items.` (mavctl
+  remains the validation authority on dry-run).
 
 ## UI (ASCII sketch)
 
@@ -118,13 +141,16 @@ pnpm build       # typecheck + production build
 ```
 
 Default bridge mode is **Mock** — no mavctl binary is invoked and no host
-is needed. To review a mission against your local mavctl (dry-run only),
-start the Local Host in another terminal (`pnpm host`), then switch the
-bridge panel to **Local Dry-Run Mode**. The browser calls same-origin
-`/api/*`; Vite proxies those requests to the loopback host. The host runs
-only `mavctl mission upload <temp-file> --confirm --dry-run --json` against
-a temporary `mission.json` (mode `0600`, deleted afterwards). Nothing is
-ever uploaded. If the host is down the UI shows
+is needed. The map defaults to the offline coordinate canvas; online
+OpenStreetMap tiles are an explicit opt-in in the map toolbar and fall back
+to the offline canvas if tile loading fails. To review a mission against your
+local mavctl (dry-run only), start the Local Host in another terminal
+(`pnpm host`), then switch the bridge panel to **Local Dry-Run Mode**. The
+browser calls same-origin `/api/*`; Vite proxies those requests to the
+loopback host. The host runs only
+`mavctl mission upload <temp-file> --confirm --dry-run --json` against a
+temporary `mission.json` (mode `0600`, deleted afterwards). Nothing is ever
+uploaded. If the host is down the UI shows
 `reason=local_host_unavailable`.
 
 See [docs/LOCAL_HOST_BRIDGE.md](docs/LOCAL_HOST_BRIDGE.md) for the route,
