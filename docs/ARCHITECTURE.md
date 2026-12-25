@@ -21,9 +21,12 @@ belongs to mavctl.
 
 NavWeave only owns:
 
-- **planning** — planner state (home, waypoints, altitudes) and the
-  transforms between planner state and Mission JSON v1;
-- **visualization** — the offline SVG canvas (grid, markers, polyline);
+- **planning** — planner state (home, waypoints, altitudes, UI-only planning
+  area annotation) and the transforms between planner state and Mission JSON
+  v1;
+- **visualization** — the offline-first coordinate map canvas (local ENU
+  grid, markers, route preview) and the optional explicit opt-in
+  Leaflet/OpenStreetMap tile adapter;
 - **preview** — the live JSON preview and the validation error panel;
 - **confirmation UX** — export flow, dry-run review panel, safety banners;
 - **Local Host** — the loopback-only HTTP bridge (`src/host/`) that exposes
@@ -52,6 +55,15 @@ src/
 │   ├── serialize.ts    stable export formatting
 │   └── transforms.ts   planner state ⇄ mission document
 ├── vehicle/      vehicle status types + mock/unknown vehicle state
+├── map/          offline-first planning map abstraction (Leaflet-free core)
+│   ├── types.ts                shared map types
+│   ├── geo.ts                  local ENU-like lat/lon ⇄ metres helpers
+│   ├── viewport.ts             screen conversions, reference origin priority
+│   ├── layers.ts               pure marker/route layer builders
+│   ├── tilePolicy.ts           offline default + opt-in OSM tile policy
+│   ├── OfflinePlanningCanvas.tsx  primary SVG canvas (no network)
+│   ├── LeafletPlanningMap.tsx     optional Leaflet adapter
+│   └── PlanningMap.tsx            mode switch + tile-failure fallback
 ├── bridge/       MavctlClient abstraction (Mock default, local opt-in)
 │   ├── LocalMavctlClient.ts      Node-only spawn bridge (host side)
 │   └── LocalHostMavctlClient.ts  browser-safe fetch client
@@ -69,8 +81,8 @@ src/
 
 ## Key invariants
 
-1. `src/mission/` and `src/vehicle/` never import React or the bridge — they
-   are pure libraries, testable without a DOM.
+1. `src/mission/` and `src/vehicle/` never import React, the bridge, or
+   Leaflet — they are pure libraries, testable without a DOM.
 2. Only `src/bridge/LocalMavctlClient.ts` may touch `child_process`, and only
    for the allow-listed dry-run/status commands (see
    [MAVCTL_CONTRACT.md](MAVCTL_CONTRACT.md)). At runtime only the Local Host
@@ -83,3 +95,11 @@ src/
    `127.0.0.1:43173`), serves exactly four routes, emits no CORS headers,
    and rejects non-loopback browser origins. See
    [LOCAL_HOST_BRIDGE.md](LOCAL_HOST_BRIDGE.md).
+6. Map components only read/write planner state and never call mavctl or
+   execute commands. The offline coordinate canvas is the default and works
+   without network; Leaflet/OpenStreetMap tiles are an explicit opt-in
+   enhancement with no API keys, no prefetching, and automatic fallback to
+   the offline canvas on tile failure. Planning area annotations are UI-only
+   and are never serialized into Mission JSON.
+7. `src/mission/` and `src/bridge/` must never import Leaflet; the browser
+   never requests geolocation or uses a real user location.

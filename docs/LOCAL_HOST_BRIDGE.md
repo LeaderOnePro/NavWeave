@@ -155,8 +155,22 @@ The Local Dry-Run Mode banner is always visible while the mode is active:
 > is permitted. No mission is uploaded. No vehicle state is changed.
 
 Local mode never displays mock vehicle data: it shows the host's
-`mavctl status --json` result or an honest unknown state with
-`reason=local_host_unavailable` / `reason=mavctl_unavailable`.
+`mavctl status --json` + `telemetry --json` result or an honest unknown state
+with `reason=local_host_unavailable` / `reason=mavctl_unavailable`. The map
+uses the Local Host `mavctl` home as its reference origin when available
+(otherwise a clearly labelled fixed mock origin); the UI refreshes status
+manually rather than polling aggressively.
+
+## Map planning integration (POC v1)
+
+Map Planning POC v1 adds no Local Host routes and no mavctl commands. The map
+(offline coordinate canvas default, optional Leaflet/OpenStreetMap tile layer)
+only reads/writes planner state and never calls mavctl directly. Local Host
+remains loopback-only and dry-run-only with the same four routes and exact
+argv allowlist. Optional online tiles are a client-side enhancement only; they
+do not affect the host, and tile failures fall back to the offline canvas.
+Planning area annotations are UI-only and never reach the Local Host or
+Mission JSON.
 
 ## Threat model notes
 
@@ -170,6 +184,8 @@ Local mode never displays mock vehicle data: it shows the host's
 - The browser bundle must never import `node:child_process`, `node:fs`, or
   any other Node built-in. `tests/localHostIntegration.test.ts` guards the
   browser client, and the production build is checked for Node imports.
+- Map components never import `LocalMavctlClient` or `LocalHostMavctlClient`;
+  the map is a planning UI only and has no execution path.
 
 ## Testing
 
@@ -189,4 +205,5 @@ seam. The suites never invoke a real mavctl binary.
 - public/remote exposure, authentication, multi-user operation;
 - non-dry-run upload, mission start/clear, or any flight command;
 - daemon/SITL lifecycle management;
-- MAVLink connections or wire encoding.
+- MAVLink connections or wire encoding;
+- map-driven execution or survey/coverage planners.

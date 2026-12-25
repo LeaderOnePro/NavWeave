@@ -236,6 +236,8 @@ function okRoutes(
     "/api/health": () => jsonResponse(HEALTH_OK),
     "/api/mavctl/status": () =>
       jsonResponse({ ok: true, status: STATUS_OK }),
+    "/api/mavctl/telemetry": () =>
+      jsonResponse({ ok: true, telemetry: { position: null } }),
     "/api/mavctl/mission/dry-run": () =>
       jsonResponse({ ok: true, result: DRY_RUN_OK }),
     ...overrides,

@@ -36,13 +36,21 @@ mavctl executes them safely.
   owner review and an update to `docs/MAVCTL_CONTRACT.md`.
 - **Mock-first.** The POC must be fully demonstrable without mavctl
   installed, without a daemon, and without SITL.
+- **Map is planning UI only.** Map clicks, waypoint drags, and planning area
+  annotations only read/write planner state; they never invoke mavctl or
+  execute commands. Planning area annotations are UI-only (not a survey
+  planner, not serialized into Mission JSON, not uploaded). The offline
+  coordinate canvas is the default and must work without network access.
+  Leaflet stays behind `src/map/`; `src/mission/` and `src/bridge/` must never
+  import Leaflet, and the browser must never request geolocation.
 - **Do not reimplement mavctl safety/protocol logic.** Guards, ACK handling,
   heartbeat tracking, mission wire protocol, and the operation registry
   belong to mavctl. NavWeave validates the JSON document *before* handing it
   to mavctl, and trusts mavctl for everything on the vehicle side.
 - **No secrets.** No map API keys, no tokens, no `.env` files in the repo.
-  The offline canvas must stay offline; no remote tile URLs, no commercial
-  map SDK tokens.
+  The offline canvas must stay offline. The optional OpenStreetMap tile layer
+  is explicit opt-in only: no API key, no prefetching, no bulk tile caching,
+  and no commercial map SDK tokens.
 - **PRs use GitHub "Create a merge commit"** (Conventional Commits preserved).
   Do not squash by default and do not delete feature branches automatically.
 - Version numbers, tags, and releases for mavctl are out of scope here;

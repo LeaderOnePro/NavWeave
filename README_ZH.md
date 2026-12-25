@@ -30,31 +30,50 @@ mavctl 拥有执行侧：MAVLink、安全护栏、mission 线路协议与载具�
 └──────────────────────────────┘
 ```
 
-## 状态：POC（v0），仅 Mock/SITL 规划
+## 状态：POC（v1），地图规划 + 仅 Mock/SITL dry-run
 
 | 已实现 | 未实现 |
 | --- | --- |
-| 离线 SVG 任务画布（坐标网格、home/vehicle/waypoint 标记、航线折线） | 在线地图瓦片 / 卫星图 / 地图搜索 |
-| 点击添加航点、选中、删除、重排（按钮） | 航点拖拽排序 |
-| 全局高度 + 单航点 hold / acceptance radius 编辑 | 区域 survey / polygon 覆盖规划 |
+| 离线优先坐标规划地图（局部 ENU 网格、home/vehicle/waypoint 标记、路线预览、缩放/适配路线） | 真实 upload/start UI、mission clear 或任何飞行控制命令 |
+| 点击添加、选中、拖拽、删除、重排航点；全局高度 + 单航点 hold / acceptance radius 编辑 | 区域 survey / polygon 覆盖路线 / 割草机路径 |
+| 仅 UI 的 planning area 标注（不写入 Mission JSON、不上传） | 地图搜索 / 完整在线地图产品 |
+| 可选 OpenStreetMap 瓦片层（显式 opt-in；默认与回退均为离线画布） | 商业地图 SDK、地图 API key、瓦片预抓取/缓存 |
 | 与 mavctl 规则一致的 Mission JSON v1 校验 | MAVLink 线路编码（永远不做——线路归 mavctl） |
-| JSON 预览 + 导入/导出（`mission.json`） | 执行类命令：非 dry-run 的 `mission upload`、`mission start`、`mission clear` |
-| mavctl dry-run 校验桥（默认 Mock；Local Dry-Run Mode 经回环 Local Host） | 基于 health 的 gating、agent 聊天 / LLM 集成 |
-| 仅回环 Local Host（`pnpm host`）：`/api/health`、status、telemetry、dry-run；其余 404/405 | 公网/远程暴露 Local Host、宽泛 CORS |
-| Mock 载具状态面板（明确标注 **Mode: Mock**） | 多用户、登录、数据库、云部署 |
-| 每屏可见的安全横幅，包含精确的 Local Dry-Run 警告 | 任何形式的真机支持 |
+| JSON 预览 + 导入/导出（`mission.json`） | 基于 health 的 gating、agent 聊天 / LLM / RL 集成 |
+| mavctl dry-run 校验桥（默认 Mock；Local Dry-Run Mode 经回环 Local Host） | 公网/远程暴露 Local Host、宽泛 CORS |
+| 仅回环 Local Host（`pnpm host`）：`/api/health`、status、telemetry、dry-run；其余 404/405 | 多用户、登录、数据库、云部署 |
+| 载具/health 信息面板（freshness 显示 fresh / stale / never observed；Mock 切换） | 任何形式的真机支持 |
+| 每屏可见的安全横幅，包含精确的 Local Dry-Run 警告 | — |
 
 ## 安全声明
 
 - **NavWeave 不直接说 MAVLink**，也不 import pymavlink。
 - **NavWeave 不控制真实飞机。** POC 仅面向 mock 数据与 SITL 规划工作流。
-- **NavWeave v0 不执行 upload/start。** 它导出 Mission JSON v1，并且只能
+- **NavWeave v1 不执行 upload/start。** 它导出 Mission JSON v1，并且只能
   通过显式开启的本地桥做 **dry-run 校验**。执行永远属于 mavctl。
-- **Local Host 仅绑定回环地址。** 默认 `127.0.0.1:43173`（或 `::1`），
-  仅开放四个 `/api` 路由，不发送 CORS 头，并拒绝非回环浏览器 Origin。
-  绝不可暴露到公网接口。
+- **地图是规划 UI，不是执行 UI。** 点击、拖拽与标注只读写 planner state。
+  Planning area 标注仅用于 UI：它不是 survey planner，不写入 Mission JSON，
+  也不会被上传。
+- **Local Host 仅绑定回环地址且仅 dry-run。** 默认 `127.0.0.1:43173`（或
+  `::1`），仅开放四个 `/api` 路由，不发送 CORS 头，并拒绝非回环浏览器
+  Origin。绝不可暴露到公网接口。
 - mavctl 的护栏、ACK 处理与 mission 协议是安全权威；NavWeave 刻意不
   重新实现其中任何一部分。
+
+## Map Planning POC v1
+
+- **默认离线优先。** 主规划界面是离线坐标画布（局部 ENU-like 网格），包含
+  home、当前载具、航点、路线预览、planning area 标注与缩放/适配路线控件；
+  不依赖网络，也不请求浏览器定位权限。
+- **可选在线瓦片。** UI 可显式开启公共 OpenStreetMap 瓦片（显示
+  `Online tiles are optional and may require network access.`）。不使用任何
+  地图 API key/token，不预抓取或批量缓存瓦片；瓦片加载失败自动退回离线画布。
+- **参考原点。** Local Dry-Run Mode 有 Local Host `mavctl` home 时使用它；
+  Mock Mode 使用 Canberra SITL home；无 home 时使用明确标注的固定 mock
+  origin。
+- **Mission JSON v1 仍是权威数据模型。** UI 操作不会让 planner 进入
+  Mission JSON v1 非法状态；删除最后一个航点仍保留 `takeoff` + `rtl`，并显示
+  `Mission has no waypoint items.`（dry-run 时仍由 mavctl 重新校验）。
 
 ## 界面（ASCII 示意）
 
@@ -112,11 +131,12 @@ pnpm typecheck   # tsc --noEmit（strict）
 pnpm build       # typecheck + 生产构建
 ```
 
-默认桥模式为 **Mock**——不会调用 mavctl 二进制，也不需要 host。若要用
-本地 mavctl 审阅任务（仅 dry-run），在另一个终端启动 Local Host
-（`pnpm host`），然后在 bridge 面板显式开启 **Local Dry-Run Mode**。
-浏览器只请求同源 `/api/*`，由 Vite 代理到回环 host。host 只会对临时
-`mission.json`（0600，随后删除）运行
+默认桥模式为 **Mock**——不会调用 mavctl 二进制，也不需要 host。地图默认
+使用离线坐标画布；在线 OpenStreetMap 瓦片需要在地图工具栏中显式开启，加载
+失败会自动退回离线画布。若要用本地 mavctl 审阅任务（仅 dry-run），在另一个
+终端启动 Local Host（`pnpm host`），然后在 bridge 面板显式开启
+**Local Dry-Run Mode**。浏览器只请求同源 `/api/*`，由 Vite 代理到回环 host。
+host 只会对临时 `mission.json`（0600，随后删除）运行
 `mavctl mission upload <temp-file> --confirm --dry-run --json`。任何内容
 都不会被上传。host 不可用时 UI 显示 `reason=local_host_unavailable`。
 
