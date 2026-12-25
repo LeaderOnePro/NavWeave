@@ -3,8 +3,9 @@
 - Date: 2026-12-25
 - Branch: `feat/map-planning-poc-v1`
 - Base: `8782cbe` (`origin/main`, Merge pull request #3)
-- Status: implementation, tests, and docs complete; local commits ready for push.
+- Status: implementation, tests, and docs complete; handoff commit pushed and PR opened.
 - Scope: Map Planning POC v1 only. No real mavctl / MAVLink / SITL / flight execution.
+- Handoff publication: `feat/map-planning-poc-v1` pushed to `origin`; PR #5 opened for review. The status notes in sections 8–10 and 13 describe the branch state immediately before handoff publication.
 
 ## 1. 技术栈与地图模式
 
