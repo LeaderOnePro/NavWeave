@@ -4,7 +4,7 @@
  * v0 scope: planning, validation, preview, export/import. The local bridge
  * is dry-run-only; see src/bridge/ and docs/MAVCTL_CONTRACT.md.
  */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { DryRunPanel } from "../components/DryRunPanel";
 import { SafetyBanner } from "../components/SafetyBanner";
@@ -12,9 +12,22 @@ import { MissionMapCanvas } from "../components/MissionMapCanvas";
 import { MissionPreview } from "../components/MissionPreview";
 import { VehicleStatusPanel } from "../components/VehicleStatusPanel";
 import { WaypointList } from "../components/WaypointList";
-import { LocalHostMavctlClient } from "../bridge/LocalHostMavctlClient";
+import {
+  LOCAL_HOST_UNAVAILABLE_HINT,
+  LocalHostError,
+  LocalHostMavctlClient,
+} from "../bridge/LocalHostMavctlClient";
 import { MockMavctlClient } from "../bridge/MockMavctlClient";
-import type { BridgeMode, DryRunResult, MockScenario } from "../bridge/types";
+import {
+  toTelemetryDetail,
+  toVehicleStatusDetail,
+} from "../bridge/normalize";
+import type {
+  BridgeMode,
+  DryRunResult,
+  MockScenario,
+  TelemetryDetail,
+} from "../bridge/types";
 import {
   createMissionFromPlannerState,
   createPlannerStateFromMission,
@@ -23,8 +36,15 @@ import {
 import { isMissionV1, validateMission } from "../mission/validation";
 import { serializeMission } from "../mission/serialize";
 import { UNKNOWN_VEHICLE_STATUS } from "../vehicle/unknown";
+import type { VehicleStatus } from "../vehicle/types";
 import { useLocalHost } from "../hooks/useLocalHost";
 import { usePlanner } from "../hooks/usePlanner";
+
+interface TelemetrySnapshot {
+  status: VehicleStatus;
+  refreshToken: number;
+  detail: TelemetryDetail;
+}
 
 export function App() {
   const planner = usePlanner();
@@ -36,7 +56,113 @@ export function App() {
   const [mockScenario, setMockScenario] = useState<MockScenario>("pass");
   const [dryRunResult, setDryRunResult] = useState<DryRunResult | null>(null);
   const [dryRunBusy, setDryRunBusy] = useState(false);
+  const [telemetrySnapshot, setTelemetrySnapshot] =
+    useState<TelemetrySnapshot | null>(null);
+  const [telemetryError, setTelemetryError] = useState<LocalHostError | null>(null);
+  const [telemetryBusy, setTelemetryBusy] = useState(false);
+  const [telemetryRefreshToken, setTelemetryRefreshToken] = useState(0);
+  const [pendingStatusRefresh, setPendingStatusRefresh] = useState(false);
+  const statusRefreshBaselineRef = useRef<{
+    status: VehicleStatus | null;
+    statusError: LocalHostError | null;
+  } | null>(null);
   const localHost = useLocalHost(bridgeMode === "local");
+
+  // The hook keeps the previous status while a refresh is in flight and only
+  // flips `busy` in an effect, so track the status snapshot at refresh start
+  // as well. Telemetry must wait for the refreshed status/error before being
+  // requested; otherwise a fast telemetry response could bind to old status.
+  const statusRefreshBaseline = statusRefreshBaselineRef.current;
+  const statusRefreshSettled =
+    pendingStatusRefresh &&
+    !localHost.busy &&
+    statusRefreshBaseline !== null &&
+    (localHost.status === null ||
+      localHost.status !== statusRefreshBaseline.status ||
+      localHost.statusError !== statusRefreshBaseline.statusError);
+  const statusRequestPending =
+    localHost.busy || (pendingStatusRefresh && !statusRefreshSettled);
+
+  useEffect(() => {
+    if (!statusRefreshSettled) {
+      return;
+    }
+    statusRefreshBaselineRef.current = null;
+    setPendingStatusRefresh(false);
+  }, [statusRefreshSettled]);
+
+  // Current position and relative_alt_m come from `mavctl telemetry --json`
+  // (via the existing safe LocalHost client), never from status VehicleState.
+  useEffect(() => {
+    if (bridgeMode !== "local") {
+      setTelemetrySnapshot(null);
+      setTelemetryError(null);
+      setTelemetryBusy(false);
+      return;
+    }
+    if (statusRequestPending) {
+      setTelemetrySnapshot(null);
+      setTelemetryError(null);
+      setTelemetryBusy(false);
+      return;
+    }
+    const status = localHost.status;
+    if (status === null || localHost.statusError !== null) {
+      setTelemetrySnapshot(null);
+      setTelemetryError(null);
+      setTelemetryBusy(false);
+      return;
+    }
+    let cancelled = false;
+    const client = new LocalHostMavctlClient();
+    const requestToken = telemetryRefreshToken;
+    setTelemetryBusy(true);
+    setTelemetryError(null);
+    void (async () => {
+      try {
+        const next = await client.getTelemetry();
+        if (!cancelled) {
+          setTelemetrySnapshot({
+            status,
+            refreshToken: requestToken,
+            detail: toTelemetryDetail(next),
+          });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setTelemetrySnapshot(null);
+          setTelemetryError(telemetryErrorFrom(error));
+        }
+      } finally {
+        if (!cancelled) {
+          setTelemetryBusy(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    bridgeMode,
+    localHost.status,
+    localHost.statusError,
+    telemetryRefreshToken,
+    statusRequestPending,
+  ]);
+
+  // Telemetry is only usable for the exact status snapshot and refresh
+  // request it was fetched for; a new snapshot/refresh hides the old payload
+  // immediately instead of presenting it as a fresh observation.
+  const telemetry =
+    bridgeMode === "local" &&
+    !statusRequestPending &&
+    localHost.status !== null &&
+    localHost.statusError === null &&
+    telemetrySnapshot !== null &&
+    telemetrySnapshot.status === localHost.status &&
+    telemetrySnapshot.refreshToken === telemetryRefreshToken
+      ? telemetrySnapshot.detail
+      : null;
 
   const mission = useMemo(
     () => createMissionFromPlannerState(planner.planner),
@@ -44,7 +170,7 @@ export function App() {
   );
   const issues = useMemo(() => validateMission(mission), [mission]);
   const json = useMemo(() => serializeMission(mission), [mission]);
-  const vehicleStatus = useMemo(() => {
+  const rawVehicleStatus = useMemo(() => {
     if (bridgeMode === "mock") {
       // Sync accessor: the mock client's status honors the scenario
       // (not_connected renders disconnected) without an async useMemo.
@@ -54,6 +180,32 @@ export function App() {
     // `mavctl status --json` result or an honest unknown state.
     return localHost.status ?? UNKNOWN_VEHICLE_STATUS;
   }, [bridgeMode, mockScenario, planner.mockToggles, localHost.status]);
+  const vehicleStatus = useMemo(
+    () => toVehicleStatusDetail(rawVehicleStatus),
+    [rawVehicleStatus],
+  );
+  const telemetryDetail = useMemo<TelemetryDetail | null>(() => {
+    if (bridgeMode === "mock") {
+      // The mock client's telemetry is its status position; mock has no
+      // relative altitude stream, so it stays honest n/a.
+      const position = rawVehicleStatus.position;
+      return {
+        position:
+          position === null
+            ? null
+            : {
+                lat_deg: position.lat_deg,
+                lon_deg: position.lon_deg,
+                alt_msl_m: null,
+                relative_alt_m: null,
+              },
+        timestamp: null,
+        attitude: null,
+        velocity: null,
+      };
+    }
+    return telemetry;
+  }, [bridgeMode, rawVehicleStatus.position, telemetry]);
 
   const vehicleNote =
     bridgeMode === "mock"
@@ -64,7 +216,13 @@ export function App() {
           ? `status unavailable: reason=${localHost.statusError.reason}`
           : localHost.status === null
             ? "status unavailable: reason=local_host_unavailable"
-            : null;
+            : telemetryBusy
+              ? "loading telemetry from the local host…"
+              : telemetryError !== null
+                ? `telemetry unavailable: reason=${telemetryError.reason}`
+                : telemetry === null
+                  ? "loading telemetry from the local host…"
+                  : null;
 
   const exportMission = () => {
     const blob = new Blob([`${json}\n`], { type: "application/json" });
@@ -159,6 +317,7 @@ export function App() {
           <VehicleStatusPanel
             mode={bridgeMode}
             status={vehicleStatus}
+            telemetry={telemetryDetail}
             note={vehicleNote}
           />
           {bridgeMode === "mock" && (
@@ -242,7 +401,15 @@ export function App() {
               setDryRunResult(null);
             }}
             onScenarioChange={setMockScenario}
-            onRefreshHost={localHost.refresh}
+            onRefreshHost={() => {
+              statusRefreshBaselineRef.current = {
+                status: localHost.status,
+                statusError: localHost.statusError,
+              };
+              setPendingStatusRefresh(true);
+              localHost.refresh();
+              setTelemetryRefreshToken((token) => token + 1);
+            }}
             onRunDryRun={() => void runDryRun()}
           />
           <div className="panel" data-testid="export-import-panel">
@@ -281,5 +448,18 @@ export function App() {
         </div>
       </main>
     </div>
+  );
+}
+
+function telemetryErrorFrom(error: unknown): LocalHostError {
+  if (error instanceof LocalHostError) {
+    return error;
+  }
+  return new LocalHostError(
+    "local_host_unavailable",
+    "local host unavailable while requesting telemetry",
+    LOCAL_HOST_UNAVAILABLE_HINT,
+    null,
+    [],
   );
 }
