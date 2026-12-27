@@ -77,9 +77,15 @@ src/
    imports it; browser modules use `fetch` and never import Node built-ins.
 3. Only `src/bridge/MockMavctlClient.ts` is wired into the UI by default;
    switching to Local Dry-Run Mode requires an explicit user action.
-4. Validation in NavWeave is a **pre-check for UX** — mavctl re-validates
+4. Status and telemetry JSON from mavctl are strictly validated in
+   `src/bridge/normalize.ts` before reaching the UI; malformed documents
+   surface controlled errors (browser normalizer reasons
+   `invalid_mavctl_status` / `invalid_mavctl_telemetry`; the host runner's
+   existing envelope uses `mavctl_failed`) and never fall back to Mock Mode.
+   Health observations are observe-only and stale after 5 seconds.
+5. Validation in NavWeave is a **pre-check for UX** — mavctl re-validates
    everything server-side. NavWeave never claims a mission is "approved".
-5. The Local Host is loopback-only (`127.0.0.1` / `::1`, default
+6. The Local Host is loopback-only (`127.0.0.1` / `::1`, default
    `127.0.0.1:43173`), serves exactly four routes, emits no CORS headers,
    and rejects non-loopback browser origins. See
    [LOCAL_HOST_BRIDGE.md](LOCAL_HOST_BRIDGE.md).

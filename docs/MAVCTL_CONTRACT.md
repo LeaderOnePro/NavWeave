@@ -83,6 +83,45 @@ the only process that imports `LocalMavctlClient`; the browser client
   "Only `mavctl mission upload --confirm --dry-run --json` is permitted. No
   mission is uploaded. No vehicle state is changed."
 
+## Status and telemetry validation
+
+NavWeave validates `mavctl status --json` and `mavctl telemetry --json`
+before any of the document reaches the UI (`src/bridge/normalize.ts`):
+
+- unknown extra fields are ignored for forward compatibility;
+- every known field that is present must have the contract's type; a wrong
+  type rejects the whole document;
+- nullable/optional fields (`gps`, `home_position`, `battery`, telemetry
+  `position` components, `timestamp`, health sub-blocks) may be missing or
+  `null` and are shown as unknown / `n/a`;
+- legacy status documents without `health` or `mission` remain compatible;
+  when those blocks are present they are strictly validated;
+- telemetry `position` is the source of the current position and
+  `relative_alt_m` (not status `VehicleState`).
+
+A rejected document raises a controlled normalizer error with a fixed
+message/hint (no raw payload, stack trace, or local path):
+`invalid_mavctl_status` / `invalid_mavctl_telemetry`. The browser host client
+preserves those reasons; the Node host runner's existing envelope currently
+maps host-side malformed output to its controlled `mavctl_failed` error.
+Local Dry-Run Mode never silently falls back to Mock Mode on such errors.
+
+Health `estimator.status = "observed"` means a fresh observation, not a
+healthy verdict. NavWeave treats it as stale after 5 seconds
+(`HEALTH_FRESH_MAX_AGE_S`); unknown or stale observations are never rendered
+as healthy, ready, safe, or real-time. Display ages start from the age
+reported in a status snapshot and advance locally with a monotonic clock
+(`performance.now()`, or a monotonic `Date.now()` fallback that fails closed
+past the freshness threshold on backward wall-clock jumps) as time passes
+while the page stays open; a new status snapshot resets the baseline, while a
+plain rerender, mode switch without a new snapshot, or status error never
+makes an old snapshot fresh again. No
+extra network polling is performed. Telemetry freshness uses only the
+`telemetry_age_s` reported by `mavctl status --json`; NavWeave does not
+independently verify telemetry timestamps, and missing telemetry is never
+shown as fresh. The status panel is planning context only and adds no command
+controls.
+
 ## Schema authority
 
 Mission JSON v1 rules are mirrored from mavctl

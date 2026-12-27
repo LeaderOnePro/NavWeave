@@ -13,6 +13,19 @@ import {
   LocalMavctlExecutionError,
   type SpawnFunction,
 } from "../src/bridge/LocalMavctlClient";
+import {
+  LocalHostError,
+  LocalHostMavctlClient,
+} from "../src/bridge/LocalHostMavctlClient";
+import {
+  normalizeTelemetry,
+  normalizeVehicleStatus,
+  toTelemetryDetail,
+} from "../src/bridge/normalize";
+import {
+  classifyHealthFreshness,
+  HEALTH_FRESH_MAX_AGE_S,
+} from "../src/bridge/types";
 import type { MissionV1 } from "../src/mission/types";
 import {
   createMissionFromPlannerState,
@@ -473,5 +486,631 @@ describe("mapMavctlOutcome", () => {
     expect(result.ok).toBe(false);
     expect(result.reason).toBe("mavctl_exit_1");
     expect(result.message).toContain("boom");
+  });
+});
+
+// -- strict status / telemetry normalization -----------------------------------
+
+function upstreamDefaultStatus(): Record<string, unknown> {
+  return {
+    connected: false,
+    connection_string: null,
+    system_id: null,
+    component_id: null,
+    last_heartbeat_ts: null,
+    heartbeat_age_s: null,
+    flight_mode: null,
+    armed: null,
+    system_status: null,
+    landed_state: null,
+    relative_alt_m: null,
+    battery: { voltage_v: null, current_a: null, remaining_pct: null },
+    gps: { fix_type: null, fix_label: null, satellites_visible: null },
+    home_position: null,
+    telemetry_age_s: null,
+    gps_age_s: null,
+    battery_age_s: null,
+    home_position_age_s: null,
+    landed_state_age_s: null,
+    mission: {
+      current_seq: null,
+      total: null,
+      state: null,
+      mode: null,
+      age_s: null,
+    },
+    health: {
+      estimator: {
+        status: "unknown",
+        last_status: null,
+        flags: [],
+        flags_mask: null,
+        velocity_variance: null,
+        pos_horiz_variance: null,
+        pos_vert_variance: null,
+        compass_variance: null,
+        terrain_alt_variance: null,
+        airspeed_variance: null,
+        age_s: null,
+      },
+      sensors: { present: null, enabled: null, health: null, age_s: null },
+      prearm: { last_message: null, severity: null, age_s: null },
+    },
+  };
+}
+
+function upstreamPopulatedStatus(): Record<string, unknown> {
+  return {
+    connected: true,
+    connection_string: "udp:127.0.0.1:14550",
+    system_id: 1,
+    component_id: 1,
+    last_heartbeat_ts: 1234.5,
+    heartbeat_age_s: 0.2,
+    flight_mode: "GUIDED",
+    armed: false,
+    system_status: "standby",
+    landed_state: null,
+    relative_alt_m: -0.01,
+    battery: { voltage_v: 12.6, current_a: 0.0, remaining_pct: 100 },
+    gps: { fix_type: 6, fix_label: "rtk_fixed", satellites_visible: 10 },
+    home_position: { lat_deg: -35.36, lon_deg: 149.16, alt_msl_m: 584.09 },
+    telemetry_age_s: 0.1,
+    gps_age_s: 0.2,
+    battery_age_s: 0.3,
+    home_position_age_s: 0.4,
+    landed_state_age_s: null,
+    mission: {
+      current_seq: 1,
+      total: 4,
+      state: "active",
+      mode: "mission",
+      age_s: 0.5,
+    },
+    health: {
+      estimator: {
+        status: "observed",
+        last_status: "observed",
+        flags: ["EKF_ATTITUDE"],
+        flags_mask: 831,
+        velocity_variance: 0.01,
+        pos_horiz_variance: 0.02,
+        pos_vert_variance: 0.03,
+        compass_variance: 0.04,
+        terrain_alt_variance: 0.05,
+        airspeed_variance: 0.06,
+        age_s: 0.4,
+      },
+      sensors: { present: 1, enabled: 1, health: 1, age_s: 0.3 },
+      prearm: {
+        last_message: "PreArm: Compass not calibrated",
+        severity: 2,
+        age_s: 1.2,
+      },
+    },
+    future_additive_field: { anything: [1, 2, 3] },
+  };
+}
+
+function upstreamPopulatedTelemetry(): Record<string, unknown> {
+  return {
+    timestamp: 1234.5,
+    position: {
+      lat_deg: -35.3632,
+      lon_deg: 149.1652,
+      alt_msl_m: 584.09,
+      relative_alt_m: -0.01,
+    },
+    attitude: { roll_deg: 0.1, pitch_deg: 0.2, yaw_deg: 90.0 },
+    velocity: {
+      vx_ms: 0.1,
+      vy_ms: 0.2,
+      vz_ms: 0.3,
+      groundspeed_ms: 0.4,
+      heading_deg: 90.0,
+    },
+  };
+}
+
+function expectInvalidStatus(value: unknown, rawMarker = "SECRET_RAW_MARKER"): void {
+  let caught: unknown = null;
+  try {
+    normalizeVehicleStatus(value);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(LocalHostError);
+  const error = caught as LocalHostError;
+  expect(error.reason).toBe("invalid_mavctl_status");
+  expect(error.message).toBe("mavctl returned an invalid status response");
+  expect(error.hint).toBe("verify the mavctl version or switch to Mock Mode");
+  expect(JSON.stringify({ reason: error.reason, message: error.message, hint: error.hint })).not.toContain(
+    rawMarker,
+  );
+}
+
+function expectInvalidTelemetry(value: unknown, rawMarker = "SECRET_RAW_MARKER"): void {
+  let caught: unknown = null;
+  try {
+    normalizeTelemetry(value);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(LocalHostError);
+  const error = caught as LocalHostError;
+  expect(error.reason).toBe("invalid_mavctl_telemetry");
+  expect(error.message).toBe("mavctl returned an invalid telemetry response");
+  expect(JSON.stringify({ reason: error.reason, message: error.message, hint: error.hint })).not.toContain(
+    rawMarker,
+  );
+}
+
+function jsonFetch(body: unknown): typeof fetch {
+  return vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify(body),
+  })) as unknown as typeof fetch;
+}
+
+describe("strict mavctl status normalization", () => {
+  it("accepts the actual upstream default status JSON", () => {
+    const normalized = normalizeVehicleStatus(upstreamDefaultStatus());
+    expect(normalized.connected).toBe(false);
+    expect(normalized.armed).toBeNull();
+    expect(normalized.flight_mode).toBeNull();
+    expect(normalized.gps).toBeNull();
+    expect(normalized.gps_detail).toEqual({
+      fix_type: null,
+      fix_label: null,
+      satellites_visible: null,
+    });
+    expect(normalized.battery).toEqual({
+      voltage_v: null,
+      current_a: null,
+      remaining_pct: null,
+    });
+    expect(normalized.health.estimator.status).toBe("unknown");
+    expect(normalized.health.estimator.age_s).toBeNull();
+    expect(classifyHealthFreshness(
+      normalized.health.estimator.status,
+      normalized.health.estimator.age_s,
+    )).toBe("never_observed");
+    expect(normalized.mission).toEqual({
+      current_seq: null,
+      total: null,
+      state: null,
+      mode: null,
+      age_s: null,
+    });
+  });
+
+  it("accepts the actual upstream populated status JSON and ignores future extra fields", () => {
+    const normalized = normalizeVehicleStatus(upstreamPopulatedStatus());
+    expect(normalized.connected).toBe(true);
+    expect(normalized.flight_mode).toBe("GUIDED");
+    expect(normalized.armed).toBe(false);
+    expect(normalized.gps).toEqual({
+      fix_type: 6,
+      fix_label: "rtk_fixed",
+      satellites_visible: 10,
+    });
+    expect(normalized.gps_detail?.satellites_visible).toBe(10);
+    expect(normalized.home_position_detail).toEqual({
+      lat_deg: -35.36,
+      lon_deg: 149.16,
+      alt_msl_m: 584.09,
+    });
+    expect(normalized.battery).toEqual({
+      voltage_v: 12.6,
+      current_a: 0,
+      remaining_pct: 100,
+    });
+    expect(normalized.health.estimator.status).toBe("observed");
+    expect(normalized.health.estimator.flags_mask).toBe(831);
+    expect(normalized.health.estimator.age_s).toBe(0.4);
+    expect(normalized.health.sensors).toEqual({
+      present: 1,
+      enabled: 1,
+      health: 1,
+      age_s: 0.3,
+    });
+    expect(normalized.health.prearm).toEqual({
+      last_message: "PreArm: Compass not calibrated",
+      severity: 2,
+      age_s: 1.2,
+    });
+    expect(normalized.mission).toEqual({
+      current_seq: 1,
+      total: 4,
+      state: "active",
+      mode: "mission",
+      age_s: 0.5,
+    });
+    expect("future_additive_field" in normalized).toBe(false);
+  });
+
+  it("is idempotent for normalized status output", () => {
+    const first = normalizeVehicleStatus(upstreamPopulatedStatus());
+    const second = normalizeVehicleStatus(first);
+    expect(second).toEqual(first);
+  });
+
+  it("accepts nullable GPS / home / battery / mission fields", () => {
+    const normalized = normalizeVehicleStatus({
+      connected: true,
+      gps: { fix_type: null, fix_label: null, satellites_visible: null },
+      home_position: { lat_deg: null, lon_deg: null, alt_msl_m: null },
+      battery: { voltage_v: null, current_a: null, remaining_pct: null },
+      mission: { current_seq: null, total: null, state: null, mode: null, age_s: null },
+      health: {
+        estimator: { status: "unknown", age_s: null },
+        prearm: { last_message: null, severity: null, age_s: null },
+      },
+    });
+    expect(normalized.gps).toBeNull();
+    expect(normalized.gps_detail?.fix_label).toBeNull();
+    expect(normalized.home_position).toBeNull();
+    expect(normalized.home_position_detail?.lat_deg).toBeNull();
+    expect(normalized.battery?.voltage_v).toBeNull();
+    expect(normalized.mission.current_seq).toBeNull();
+    expect(normalized.health.prearm.last_message).toBeNull();
+  });
+
+  it("falls back canonically for old status without health or mission blocks", () => {
+    const normalized = normalizeVehicleStatus({
+      connected: true,
+      armed: false,
+      flight_mode: "GUIDED",
+      gps: { fix_type: 6, fix_label: "rtk_fixed" },
+      home_position: null,
+      position: null,
+    });
+    expect(normalized.connected).toBe(true);
+    expect(normalized.gps?.fix_type).toBe(6);
+    expect(normalized.health.estimator).toMatchObject({
+      status: "unknown",
+      age_s: null,
+      last_status: null,
+      flags: [],
+    });
+    expect(normalized.health.sensors.present).toBeNull();
+    expect(normalized.health.prearm.last_message).toBeNull();
+    expect(normalized.mission).toEqual({
+      current_seq: null,
+      total: null,
+      state: null,
+      mode: null,
+      age_s: null,
+    });
+  });
+
+  it("accepts a minimal legacy status with only connected", () => {
+    const normalized = normalizeVehicleStatus({ connected: true });
+    expect(normalized.connected).toBe(true);
+    expect(normalized.gps).toBeNull();
+    expect(normalized.battery).toBeNull();
+    expect(normalized.health.estimator.status).toBe("unknown");
+  });
+
+  it("rejects malformed top-level status documents", () => {
+    for (const value of [null, [], "nope", 42, true, {}, { connected: "yes" }]) {
+      expectInvalidStatus(value, "nope");
+    }
+    expectInvalidStatus({ connected: true, armed: "false" }, "false");
+    expectInvalidStatus({ connected: true, flight_mode: 7 }, "7");
+    expectInvalidStatus({ connected: true, heartbeat_age_s: "0.2" }, "0.2");
+    expectInvalidStatus({ connected: true, system_id: 1.5 }, "1.5");
+  });
+
+  it("rejects malformed gps", () => {
+    expectInvalidStatus({ connected: true, gps: "rtk_fixed" }, "rtk_fixed");
+    expectInvalidStatus({ connected: true, gps: [] }, "[]");
+    expectInvalidStatus(
+      { connected: true, gps: { fix_type: "/secret/path/mavctl" } },
+      "/secret/path/mavctl",
+    );
+    expectInvalidStatus({ connected: true, gps: { fix_label: 6 } }, "6");
+    expectInvalidStatus(
+      { connected: true, gps: { satellites_visible: "10" } },
+      "10",
+    );
+  });
+
+  it("rejects malformed battery", () => {
+    expectInvalidStatus({ connected: true, battery: "full" }, "full");
+    expectInvalidStatus(
+      { connected: true, battery: { voltage_v: "12.6" } },
+      "12.6",
+    );
+    expectInvalidStatus(
+      { connected: true, battery: { current_a: "1.0" } },
+      "1.0",
+    );
+    expectInvalidStatus(
+      { connected: true, battery: { remaining_pct: 12.5 } },
+      "12.5",
+    );
+  });
+
+  it("rejects malformed home_position", () => {
+    expectInvalidStatus({ connected: true, home_position: "home" }, "home");
+    expectInvalidStatus(
+      { connected: true, home_position: { lat_deg: "hello" } },
+      "hello",
+    );
+    expectInvalidStatus(
+      { connected: true, home_position: { lat_deg: 100, lon_deg: 0 } },
+      "100",
+    );
+    expectInvalidStatus(
+      { connected: true, home_position: { lat_deg: 0, lon_deg: 200 } },
+      "200",
+    );
+    expectInvalidStatus(
+      { connected: true, home_position: { lat_deg: 0, lon_deg: 0, alt_msl_m: "high" } },
+      "high",
+    );
+  });
+
+  it("rejects malformed position / relative altitude", () => {
+    expectInvalidStatus({ connected: true, position: "here" }, "here");
+    expectInvalidStatus(
+      { connected: true, position: { lat_deg: "-35.36", lon_deg: 149.16 } },
+      "-35.36",
+    );
+    expectInvalidStatus(
+      { connected: true, relative_alt_m: "10 m" },
+      "10 m",
+    );
+    expectInvalidStatus(
+      { connected: true, telemetry_age_s: "0.1" },
+      "0.1",
+    );
+  });
+
+  it("rejects malformed health blocks", () => {
+    expectInvalidStatus({ connected: true, health: "ok" }, "ok");
+    expectInvalidStatus({ connected: true, health: null });
+    expectInvalidStatus({ connected: true, health: [] }, "[]");
+    expectInvalidStatus(
+      { connected: true, health: { estimator: "observed" } },
+      "observed",
+    );
+    expectInvalidStatus(
+      { connected: true, health: { estimator: { status: "healthy" } } },
+      "healthy",
+    );
+    expectInvalidStatus(
+      { connected: true, health: { estimator: { status: "observed", age_s: "0.4" } } },
+      "0.4",
+    );
+    expectInvalidStatus(
+      { connected: true, health: { estimator: { status: "observed", flags: [1] } } },
+      "1",
+    );
+    expectInvalidStatus(
+      { connected: true, health: { estimator: { status: "observed", last_status: "healthy" } } },
+      "healthy",
+    );
+    expectInvalidStatus(
+      { connected: true, health: { estimator: { status: "observed", flags_mask: 1.5 } } },
+      "1.5",
+    );
+    expectInvalidStatus(
+      { connected: true, health: { sensors: { present: "1" } } },
+      "1",
+    );
+    expectInvalidStatus(
+      { connected: true, health: { prearm: { last_message: 42 } } },
+      "42",
+    );
+    expectInvalidStatus(
+      { connected: true, health: { prearm: { severity: "2" } } },
+      "2",
+    );
+  });
+
+  it("rejects a null estimator health block", () => {
+    expectInvalidStatus({ connected: true, health: { estimator: null } });
+  });
+
+  it("rejects a null sensors health block", () => {
+    expectInvalidStatus({ connected: true, health: { sensors: null } });
+  });
+
+  it("rejects a null prearm health block", () => {
+    expectInvalidStatus({ connected: true, health: { prearm: null } });
+  });
+
+  it("rejects malformed mission blocks", () => {
+    expectInvalidStatus({ connected: true, mission: "active" }, "active");
+    expectInvalidStatus({ connected: true, mission: null });
+    expectInvalidStatus({ connected: true, mission: [] }, "[]");
+    expectInvalidStatus(
+      { connected: true, mission: { current_seq: "1" } },
+      "1",
+    );
+    expectInvalidStatus(
+      { connected: true, mission: { total: 4.5 } },
+      "4.5",
+    );
+    expectInvalidStatus(
+      { connected: true, mission: { state: 5 } },
+      "5",
+    );
+    expectInvalidStatus(
+      { connected: true, mission: { mode: true } },
+      "true",
+    );
+    expectInvalidStatus(
+      { connected: true, mission: { age_s: "1" } },
+      "1",
+    );
+  });
+
+  it("surfaces invalid status through LocalHostMavctlClient as invalid_mavctl_status", async () => {
+    const client = new LocalHostMavctlClient({
+      fetchImpl: jsonFetch({
+        ok: true,
+        status: { connected: true, gps: { fix_type: "/secret/path/mavctl" } },
+      }),
+    });
+    const error = await client.getStatus().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LocalHostError);
+    const hostError = error as LocalHostError;
+    expect(hostError.reason).toBe("invalid_mavctl_status");
+    expect(hostError.message).not.toContain("/secret/path/mavctl");
+    expect(hostError.hint).not.toContain("/secret/path/mavctl");
+  });
+
+  it("fails closed in LocalMavctlClient on malformed status without leaking raw data", async () => {
+    const spawn = spawnOutcome({
+      exitCode: 0,
+      stdout: JSON.stringify({
+        connected: true,
+        mission: { current_seq: "/secret/path/mavctl" },
+      }),
+    });
+    const client = new LocalMavctlClient({ spawnImpl: spawn });
+    const error = await client.getStatus().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LocalHostError);
+    const hostError = error as LocalHostError;
+    expect(hostError.reason).toBe("invalid_mavctl_status");
+    expect(hostError.message).not.toContain("/secret/path/mavctl");
+    expect(hostError.hint).not.toContain("/secret/path/mavctl");
+  });
+});
+
+describe("strict mavctl telemetry normalization", () => {
+  it("accepts legacy telemetry and preserves the exact legacy output shape", () => {
+    const normalized = normalizeTelemetry({
+      position: { lat_deg: -35.3632, lon_deg: 149.1652 },
+    });
+    expect(normalized).toEqual({
+      position: { lat_deg: -35.3632, lon_deg: 149.1652 },
+    });
+  });
+
+  it("accepts the actual upstream default telemetry JSON", () => {
+    const normalized = normalizeTelemetry({
+      timestamp: null,
+      position: {
+        lat_deg: null,
+        lon_deg: null,
+        alt_msl_m: null,
+        relative_alt_m: null,
+      },
+      attitude: { roll_deg: null, pitch_deg: null, yaw_deg: null },
+      velocity: {
+        vx_ms: null,
+        vy_ms: null,
+        vz_ms: null,
+        groundspeed_ms: null,
+        heading_deg: null,
+      },
+    });
+    expect(normalized.position).toBeNull();
+    expect(normalized.position_detail).toEqual({
+      lat_deg: null,
+      lon_deg: null,
+      alt_msl_m: null,
+      relative_alt_m: null,
+    });
+    expect(toTelemetryDetail(normalized).position).toEqual({
+      lat_deg: null,
+      lon_deg: null,
+      alt_msl_m: null,
+      relative_alt_m: null,
+    });
+  });
+
+  it("accepts the actual upstream populated telemetry JSON", () => {
+    const normalized = normalizeTelemetry(upstreamPopulatedTelemetry());
+    expect(normalized.position).toMatchObject({
+      lat_deg: -35.3632,
+      lon_deg: 149.1652,
+      alt_msl_m: 584.09,
+      relative_alt_m: -0.01,
+    });
+    const detail = toTelemetryDetail(normalized);
+    expect(detail.position).toEqual({
+      lat_deg: -35.3632,
+      lon_deg: 149.1652,
+      alt_msl_m: 584.09,
+      relative_alt_m: -0.01,
+    });
+    expect(detail.attitude?.yaw_deg).toBe(90);
+    expect(detail.velocity?.heading_deg).toBe(90);
+  });
+
+  it("is idempotent for normalized telemetry output", () => {
+    const first = normalizeTelemetry(upstreamPopulatedTelemetry());
+    expect(normalizeTelemetry(first)).toEqual(first);
+    const defaultFirst = normalizeTelemetry({
+      timestamp: null,
+      position: { lat_deg: null, lon_deg: null, alt_msl_m: null, relative_alt_m: null },
+      attitude: { roll_deg: null, pitch_deg: null, yaw_deg: null },
+      velocity: { vx_ms: null, vy_ms: null, vz_ms: null, groundspeed_ms: null, heading_deg: null },
+    });
+    expect(normalizeTelemetry(defaultFirst)).toEqual(defaultFirst);
+  });
+
+  it("rejects malformed telemetry documents", () => {
+    for (const value of [null, [], "nope", 42, { position: "here" }]) {
+      expectInvalidTelemetry(value, "nope");
+    }
+    expectInvalidTelemetry(
+      { position: { lat_deg: "/secret/path/mavctl", lon_deg: 149.16 } },
+      "/secret/path/mavctl",
+    );
+    expectInvalidTelemetry(
+      { position: { lat_deg: 95, lon_deg: 0 } },
+      "95",
+    );
+    expectInvalidTelemetry(
+      { position: { lat_deg: 0, lon_deg: -200 } },
+      "-200",
+    );
+    expectInvalidTelemetry(
+      { position: { relative_alt_m: "10" } },
+      "10",
+    );
+    expectInvalidTelemetry({ position_detail: { lat_deg: "x" } }, "x");
+    expectInvalidTelemetry({ attitude: "bad" }, "bad");
+    expectInvalidTelemetry(
+      { velocity: { groundspeed_ms: "fast" } },
+      "fast",
+    );
+    expectInvalidTelemetry({ timestamp: "now" }, "now");
+  });
+
+  it("surfaces invalid telemetry through LocalHostMavctlClient as invalid_mavctl_telemetry", async () => {
+    const client = new LocalHostMavctlClient({
+      fetchImpl: jsonFetch({
+        ok: true,
+        telemetry: { position: { lat_deg: "/secret/path/mavctl", lon_deg: 1 } },
+      }),
+    });
+    const error = await client.getTelemetry().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LocalHostError);
+    const hostError = error as LocalHostError;
+    expect(hostError.reason).toBe("invalid_mavctl_telemetry");
+    expect(hostError.message).not.toContain("/secret/path/mavctl");
+  });
+});
+
+describe("health freshness classification", () => {
+  it("uses the 5 second threshold and never infers a health verdict", () => {
+    expect(HEALTH_FRESH_MAX_AGE_S).toBe(5);
+    expect(classifyHealthFreshness("observed", 0.4)).toBe("fresh");
+    expect(classifyHealthFreshness("observed", 5)).toBe("fresh");
+    expect(classifyHealthFreshness("observed", 5.1)).toBe("stale");
+    expect(classifyHealthFreshness("observed", 30)).toBe("stale");
+    expect(classifyHealthFreshness("observed", null)).toBe("never_observed");
+    expect(classifyHealthFreshness("unknown", null)).toBe("never_observed");
+    expect(classifyHealthFreshness("unknown", 0.4)).toBe("stale");
+    expect(classifyHealthFreshness("unknown", 30)).toBe("stale");
+    expect(classifyHealthFreshness("observed", -1)).toBe("stale");
   });
 });
