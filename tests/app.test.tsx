@@ -414,6 +414,8 @@ describe("Local Dry-Run Mode", () => {
   it("runs a local dry-run through /api and shows PASS", async () => {
     const fetchMock = installFetch(okRoutes());
     render(<App />);
+    // Zero-waypoint plans are unfinished drafts and cannot run dry-run.
+    clickCanvasAdd(1);
 
     fireEvent.change(screen.getByLabelText("bridge mode"), {
       target: { value: "local" },
@@ -457,6 +459,7 @@ describe("Local Dry-Run Mode", () => {
       }),
     );
     render(<App />);
+    clickCanvasAdd(1);
 
     fireEvent.change(screen.getByLabelText("bridge mode"), {
       target: { value: "local" },

@@ -31,7 +31,7 @@ import type {
 import {
   createMissionFromPlannerState,
   createPlannerStateFromMission,
-  initialPlannerState,
+  MAX_PLANNER_WAYPOINTS,
 } from "../mission/transforms";
 import { isMissionV1, validateMission } from "../mission/validation";
 import { serializeMission } from "../mission/serialize";
@@ -235,40 +235,76 @@ export function App() {
   };
 
   const importMission = async (file: File) => {
+    setImportError(null);
     // jsdom's File lacks Blob.text(); real browsers have it. Read with
     // FileReader when text() is unavailable.
-    const text =
-      typeof file.text === "function"
-        ? await file.text()
-        : await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result));
-            reader.onerror = () => reject(new Error("could not read file"));
-            reader.readAsText(file);
-          });
+    let text: string;
+    try {
+      text =
+        typeof file.text === "function"
+          ? await file.text()
+          : await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result));
+              reader.onerror = () => reject(new Error("could not read file"));
+              reader.onabort = () => reject(new Error("file read was aborted"));
+              reader.readAsText(file);
+            });
+    } catch (error) {
+      setImportError(
+        `could not read file: ${error instanceof Error ? error.message : String(error)} — current plan kept`,
+      );
+      return;
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(text) as unknown;
     } catch (error) {
-      setImportError(`invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+      setImportError(
+        `invalid JSON: ${error instanceof Error ? error.message : String(error)} — current plan kept`,
+      );
       return;
     }
     const found = validateMission(parsed);
     if (found.length > 0 || !isMissionV1(parsed)) {
       setImportError(
-        `rejected: ${found.length} validation issue(s), first: ${found[0]?.path} ${found[0]?.message}`,
+        `rejected: ${found.length} validation issue(s), first: ${found[0]?.path} ${found[0]?.message} — current plan kept`,
       );
       return;
     }
-    setImportError(null);
-    const home = initialPlannerState().home;
-    planner.setHome(home);
+    // Lossless-only import: reject `land` or any shape this planner cannot
+    // round-trip as takeoff → (≤ 98) waypoints → rtl. Never mutate the
+    // current plan on failure.
+    const home = planner.planner.home;
     const restored = createPlannerStateFromMission(parsed, home);
-    planner.setGlobalAltitude(restored.globalAltitudeM);
-    planner.replaceWaypoints(restored.waypoints);
+    if (!restored.ok) {
+      setImportError(`rejected: ${restored.errors.join("; ")} — current plan kept`);
+      return;
+    }
+    if (!planner.applyImportedPlan(restored.state)) {
+      setImportError("rejected: imported plan failed planner guards — current plan kept");
+      return;
+    }
+    setImportError(null);
+    setDryRunResult(null);
   };
 
+  const isDraft = planner.planner.waypoints.length === 0;
+  const draftReason = isDraft
+    ? `zero-waypoint draft (0/${MAX_PLANNER_WAYPOINTS} normal waypoints): add at least one normal waypoint before running dry-run. The draft JSON can still be exported.`
+    : null;
+  const canRunDryRun = issues.length === 0 && !isDraft;
+
+  useEffect(() => {
+    if (isDraft) {
+      setDryRunResult(null);
+    }
+  }, [isDraft]);
+
   const runDryRun = async () => {
+    if (planner.planner.waypoints.length === 0 || issues.length > 0) {
+      return;
+    }
     setDryRunBusy(true);
     try {
       // Mock is the default. Local Dry-Run Mode goes through the loopback
@@ -377,19 +413,23 @@ export function App() {
             waypoints={planner.planner.waypoints}
             globalAltitudeM={planner.planner.globalAltitudeM}
             selectedWaypointId={planner.selectedWaypointId}
+            plannerError={planner.plannerError}
             onGlobalAltitudeChange={planner.setGlobalAltitude}
             onAltitudeChange={(id, altitudeM) => planner.updateWaypoint(id, { altitudeM })}
             onHoldChange={(id, holdS) => planner.updateWaypoint(id, { holdS })}
             onAcceptRadiusChange={(id, acceptRadiusM) =>
               planner.updateWaypoint(id, { acceptRadiusM })
             }
+            onLatChange={(id, latDeg) => planner.updateWaypoint(id, { latDeg })}
+            onLonChange={(id, lonDeg) => planner.updateWaypoint(id, { lonDeg })}
             onMove={planner.moveWaypoint}
             onDelete={planner.deleteWaypoint}
           />
           <DryRunPanel
             mode={bridgeMode}
             scenario={mockScenario}
-            isValidMission={issues.length === 0}
+            isValidMission={canRunDryRun}
+            disabledReason={draftReason}
             busy={dryRunBusy}
             hostBusy={localHost.busy}
             hostHealth={localHost.health}
@@ -438,13 +478,22 @@ export function App() {
                 }
               }}
             />
+            <p style={{ margin: "0.4rem 0 0", fontSize: "0.8rem", color: isDraft ? "#e5c07b" : "#9aa4b2" }} data-testid="export-draft-note">
+              {isDraft
+                ? "Draft export allowed: this mission has 0 normal waypoints (unfinished draft: takeoff → rtl). JSON export is available for review, while dry-run is disabled until you add at least 1 waypoint."
+                : `Route: home → ${planner.planner.waypoints.length} waypoint(s) → rtl (returns to home). Maximum ${MAX_PLANNER_WAYPOINTS} normal waypoints.`}
+            </p>
             {importError !== null && (
               <p className="validation-list" data-testid="import-error" style={{ marginTop: "0.4rem" }}>
                 {importError}
               </p>
             )}
           </div>
-          <MissionPreview json={json} issues={issues} />
+          <MissionPreview
+            json={json}
+            issues={issues}
+            note={isDraft ? draftReason : null}
+          />
         </div>
       </main>
     </div>

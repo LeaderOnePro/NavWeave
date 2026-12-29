@@ -19,9 +19,21 @@ User + Map UI (browser)
   transforms, mirroring mavctl's rules (takeoff-first, terminal rtl/land,
   strict fields, finite ranges, ≤ 100 items);
 - offline SVG planning canvas: grid, home/vehicle markers, waypoints,
-  polyline, click-to-add, select / delete / reorder buttons;
-- global altitude + per-waypoint hold / acceptance-radius editing;
+  closed route (home → waypoints solid, last waypoint → home dashed return;
+  no home→home segment for 0 waypoints), click-to-add, select / delete /
+  reorder buttons, coordinate readout, center/fit controls;
+- global altitude (syncs takeoff + all normal waypoints, never rtl) +
+  per-waypoint lat/lon / hold / acceptance-radius editing; input guards
+  reject non-finite values, out-of-range lat/lon, altitude ≤ 0 and negative
+  hold/radius;
+- up to 98 normal waypoints (takeoff + 98 waypoints + rtl = 100 items); the
+  99th waypoint is explicitly rejected;
+- zero-waypoint plans are unfinished drafts: JSON draft export stays allowed
+  (with explanation) while dry-run is disabled until ≥ 1 waypoint is added;
 - JSON preview, validation error panel, import/export `mission.json`;
+  imports are lossless-only (`takeoff` + ≤ 98 `waypoint` + terminal `rtl`) —
+  unrepresentable items such as `land` are rejected with an error while
+  keeping the current plan;
 - vehicle status panel with **Mode: Mock** and dev toggles
   (connected / GPS / health-observed);
 - mavctl bridge abstraction: `MockMavctlClient` (default) +
