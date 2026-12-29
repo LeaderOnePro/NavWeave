@@ -8,6 +8,8 @@ export interface DryRunPanelProps {
   mode: BridgeMode;
   scenario: MockScenario;
   isValidMission: boolean;
+  /** Optional explanation shown when dry-run is disabled (e.g. zero-waypoint draft). */
+  disabledReason?: string | null;
   busy: boolean;
   hostBusy: boolean;
   hostHealth: HostHealth | null;
@@ -32,6 +34,7 @@ export function DryRunPanel({
   mode,
   scenario,
   isValidMission,
+  disabledReason = null,
   busy,
   hostBusy,
   hostHealth,
@@ -161,10 +164,15 @@ export function DryRunPanel({
         >
           Run dry-run validation
         </button>
-        {!isValidMission && (
+        {!isValidMission && disabledReason === null && (
           <span style={{ color: "#e06c75", marginLeft: "0.5rem", fontSize: "0.85rem" }}>
             fix validation issues to enable
           </span>
+        )}
+        {disabledReason !== null && (
+          <p className="validation-list" data-testid="dry-run-disabled-reason" style={{ marginTop: "0.3rem" }}>
+            dry-run disabled: {disabledReason}
+          </p>
         )}
       </div>
 

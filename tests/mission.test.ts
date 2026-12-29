@@ -3,10 +3,16 @@ import { describe, expect, it } from "vitest";
 import { parseMission, parseMissionJson } from "../src/mission/schema";
 import { serializeMission } from "../src/mission/serialize";
 import {
+  checkAltitude,
+  checkLatLon,
+  checkLatitude,
+  checkLongitude,
+  checkNonNegative,
   createMissionFromPlannerState,
   createPlannerStateFromMission,
   initialPlannerState,
   makeWaypoint,
+  MAX_PLANNER_WAYPOINTS,
 } from "../src/mission/transforms";
 import { isMissionV1, validateMission } from "../src/mission/validation";
 
@@ -246,15 +252,18 @@ describe("planner transforms", () => {
     };
     const mission = createMissionFromPlannerState(state);
     const restored = createPlannerStateFromMission(mission, state.home);
-    expect(restored.globalAltitudeM).toBe(12);
+    expect(restored.ok).toBe(true);
+    if (!restored.ok) return;
+    expect(restored.state.globalAltitudeM).toBe(12);
     // Waypoint ids are regenerated on import; compare planning payloads.
     expect(
-      restored.waypoints.map(({ id: _id, ...rest }) => rest),
+      restored.state.waypoints.map(({ id: _id, ...rest }) => rest),
     ).toEqual(state.waypoints.map(({ id: _id, ...rest }) => rest));
+    expect(createMissionFromPlannerState(restored.state)).toEqual(mission);
   });
 
-  it("imports a downloaded-shaped mission and preserves coordinates", () => {
-    const state = createPlannerStateFromMission(
+  it("rejects `land` items losslessly instead of mapping them to waypoints", () => {
+    const result = createPlannerStateFromMission(
       {
         version: 1,
         items: [
@@ -265,9 +274,146 @@ describe("planner transforms", () => {
       },
       initialPlannerState().home,
     );
-    expect(state.globalAltitudeM).toBe(7);
-    expect(state.waypoints).toHaveLength(2);
-    // v0 keeps the landing position as an editable final waypoint.
-    expect(state.waypoints[1]?.latDeg).toBe(-35.31);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.join(" ")).toContain("land");
+  });
+
+  it("rejects plans missing a terminal rtl or containing extra takeoff items", () => {
+    const noRtl = createPlannerStateFromMission(
+      {
+        version: 1,
+        items: [
+          { type: "takeoff", altitude_m: 7 },
+          { type: "waypoint", lat_deg: -35.3, lon_deg: 149.1, altitude_m: 7 },
+        ],
+      },
+      initialPlannerState().home,
+    );
+    expect(noRtl.ok).toBe(false);
+
+    const extraTakeoff = createPlannerStateFromMission(
+      {
+        version: 1,
+        items: [
+          { type: "takeoff", altitude_m: 7 },
+          { type: "takeoff", altitude_m: 12 },
+          { type: "rtl" },
+        ],
+      },
+      initialPlannerState().home,
+    );
+    expect(extraTakeoff.ok).toBe(false);
+  });
+
+  it("accepts up to 98 normal waypoints (100 items total) and enforces the cap", () => {
+    expect(MAX_PLANNER_WAYPOINTS).toBe(98);
+    const state = initialPlannerState();
+    const waypoints = Array.from({ length: MAX_PLANNER_WAYPOINTS }, (_, i) =>
+      makeWaypoint(state, -35.363262 + i * 1e-4, 149.165237 + i * 1e-4),
+    );
+    const full = { ...state, waypoints };
+    const mission = createMissionFromPlannerState(full);
+    expect(mission.items).toHaveLength(100);
+    expect(validateMission(mission)).toEqual([]);
+
+    const imported = createPlannerStateFromMission(mission, state.home);
+    expect(imported.ok).toBe(true);
+    if (imported.ok) {
+      expect(imported.state.waypoints).toHaveLength(98);
+    }
+
+    const tooMany = createPlannerStateFromMission(
+      {
+        version: 1,
+        items: [
+          { type: "takeoff", altitude_m: 10 },
+          ...waypoints.map((wp) => ({
+            type: "waypoint" as const,
+            lat_deg: wp.latDeg,
+            lon_deg: wp.lonDeg,
+            altitude_m: wp.altitudeM,
+          })),
+          {
+            type: "waypoint" as const,
+            lat_deg: -35.36,
+            lon_deg: 149.16,
+            altitude_m: 10,
+          },
+          { type: "rtl" as const },
+        ],
+      },
+      state.home,
+    );
+    expect(tooMany.ok).toBe(false);
+    if (!tooMany.ok) {
+      expect(tooMany.errors.join(" ")).toContain("at most 98");
+    }
+  });
+
+  it("refuses to build Mission JSON from oversized or invalid planner states", () => {
+    const state = initialPlannerState();
+    const waypoints = Array.from({ length: MAX_PLANNER_WAYPOINTS + 1 }, (_, i) =>
+      makeWaypoint(state, -35.363262 + i * 1e-4, 149.165237 + i * 1e-4),
+    );
+    expect(() => createMissionFromPlannerState({ ...state, waypoints })).toThrow(
+      /at most 98 normal waypoints/,
+    );
+
+    const invalidWaypoint = makeWaypoint(state, -35.36, 149.16);
+    expect(() =>
+      createMissionFromPlannerState({
+        ...state,
+        waypoints: [{ ...invalidWaypoint, acceptRadiusM: -1 }],
+      }),
+    ).toThrow(/invalid waypoint 1.*acceptance radius/);
+    expect(() =>
+      createMissionFromPlannerState({ ...state, globalAltitudeM: 0 }),
+    ).toThrow(/invalid global altitude/);
+  });
+});
+
+describe("planner input guards", () => {
+  it("rejects non-finite values and out-of-range latitude/longitude", () => {
+    for (const bad of [Number.NaN, Infinity, -Infinity]) {
+      expect(checkLatitude(bad)).not.toBeNull();
+      expect(checkLongitude(bad)).not.toBeNull();
+      expect(checkLatLon(bad, 0)).not.toBeNull();
+      expect(checkLatLon(0, bad)).not.toBeNull();
+    }
+    expect(checkLatitude(91)).not.toBeNull();
+    expect(checkLatitude(-91)).not.toBeNull();
+    expect(checkLatitude(90)).toBeNull();
+    expect(checkLatitude(-90)).toBeNull();
+    expect(checkLongitude(181)).not.toBeNull();
+    expect(checkLongitude(-181)).not.toBeNull();
+    expect(checkLongitude(180)).toBeNull();
+    expect(checkLongitude(-180)).toBeNull();
+  });
+
+  it("rejects altitude <= 0 and non-finite altitude", () => {
+    expect(checkAltitude(0)).not.toBeNull();
+    expect(checkAltitude(-0.5)).not.toBeNull();
+    expect(checkAltitude(Number.NaN)).not.toBeNull();
+    expect(checkAltitude(Infinity)).not.toBeNull();
+    expect(checkAltitude(0.5)).toBeNull();
+  });
+
+  it("rejects negative or non-finite hold and radius values", () => {
+    expect(checkNonNegative("hold seconds", -1)).not.toBeNull();
+    expect(checkNonNegative("acceptance radius", -0.1)).not.toBeNull();
+    expect(checkNonNegative("hold seconds", Number.NaN)).not.toBeNull();
+    expect(checkNonNegative("hold seconds", 0)).toBeNull();
+    expect(checkNonNegative("acceptance radius", 2.5)).toBeNull();
+  });
+
+  it("throws on invalid coordinates when constructing a waypoint directly", () => {
+    const state = initialPlannerState();
+    expect(() => makeWaypoint(state, Number.NaN, 149.1)).toThrow(RangeError);
+    expect(() => makeWaypoint(state, -35.3, Infinity)).toThrow(RangeError);
+    expect(() => makeWaypoint(state, -91, 149.1)).toThrow(RangeError);
+    expect(() =>
+      makeWaypoint({ ...state, globalAltitudeM: 0 }, -35.3, 149.1),
+    ).toThrow(RangeError);
   });
 });

@@ -18,7 +18,10 @@ missions; mavctl executes them safely.**
       fetch client, Vite `/api` proxy, and Local Dry-Run Mode UI (see
       [LOCAL_HOST_BRIDGE.md](LOCAL_HOST_BRIDGE.md));
 - [ ] `mission download` read-only display, diff against the current plan
-- [ ] Land item editing (lat/lon/alt + abort altitude) in the canvas
+- [ ] Land item editing (lat/lon/alt + abort altitude) in the canvas —
+      until then, imports containing `land` (or shapes other than
+      `takeoff` → ≤ 98 `waypoint` → terminal `rtl`) are rejected explicitly
+      rather than rewritten, so no item is silently lost
 - [ ] Multiple saved plans in browser storage
 - [ ] MapLibre adapter (offline tile strategy decided first)
 
