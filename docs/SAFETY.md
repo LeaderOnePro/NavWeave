@@ -48,6 +48,15 @@
   `mavctl_unavailable`, `local_host_unavailable`, `mavctl_failed`, and
   `invalid_mission`, preserving mavctl's structured stderr fields.
 
+## Downloaded mission review (client-only)
+
+- **Review downloaded mission** reads a local JSON file chosen by the user and
+  parses it with the pure download contract.
+- It never invokes mavctl, the Local Host, `fetch`, or a subprocess, and it
+  never adds a Local Host route or widens the mavctl allowlist.
+- Downloaded missions are never imported, applied, uploaded, or applied to the
+  planner; `land` items are displayed read-only.
+
 ## Failure behaviour
 
 When the local dry-run bridge fails (host down, mavctl missing, daemon down,

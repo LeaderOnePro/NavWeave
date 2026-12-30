@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { DryRunPanel } from "../components/DryRunPanel";
+import { MissionDownloadComparison } from "../components/MissionDownloadComparison";
 import { SafetyBanner } from "../components/SafetyBanner";
 import { MissionMapCanvas } from "../components/MissionMapCanvas";
 import { MissionPreview } from "../components/MissionPreview";
@@ -493,6 +494,10 @@ export function App() {
             json={json}
             issues={issues}
             note={isDraft ? draftReason : null}
+          />
+          <MissionDownloadComparison
+            currentMission={mission}
+            currentIsDraft={isDraft}
           />
         </div>
       </main>
