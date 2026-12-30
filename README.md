@@ -40,6 +40,7 @@ guards, mission wire protocol, and vehicle safety.
 | Global altitude + per-waypoint hold / acceptance-radius editing | Area survey / polygon coverage planning |
 | Mission JSON v1 validation mirroring mavctl rules | MAVLink wire encoding (never — mavctl owns the wire) |
 | JSON preview + import/export (`mission.json`) | Execution: `mission upload` (non-dry-run), `mission start`, `mission clear` |
+| Client-only **Review downloaded mission** (saved `mavctl mission download --json` file → read-only snapshot + diff vs current plan; never applied to planner; `land` shown read-only) | Live `mavctl mission download` invocation / Local Host download route |
 | mavctl dry-run validation bridge (Mock default; Local Dry-Run Mode via loopback Local Host) | Health-based gating, agent chat / LLM integration |
 | Loopback-only Local Host (`pnpm host`): `/api/health`, status, telemetry, dry-run; 404/405 elsewhere | Public/remote Local Host exposure, broad CORS |
 | Mock vehicle status panel (clearly labelled **Mode: Mock**) | Multi-user, login, database, cloud deployment |
@@ -102,6 +103,16 @@ NavWeave produces exactly what mavctl consumes:
 
 Validation rules mirror mavctl's Mission JSON v1 (takeoff-first, terminal
 `land`/`rtl`, max 100 items, strict field sets, finite numeric ranges).
+
+## Review downloaded mission (client-only)
+
+Use **Review downloaded mission / 审阅已下载任务** to choose a saved
+`mavctl mission download --json` output file. NavWeave parses it with the
+read-only download contract, shows the canonical snapshot (including `land`
+items marked read-only) and compares it with the current planner Mission JSON
+v1. This is review-only: it never calls mavctl or the Local Host, never uses
+`fetch`/subprocesses, and never imports, applies, uploads or replaces the
+current plan.
 
 ## Local development
 

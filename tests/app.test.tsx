@@ -188,6 +188,93 @@ describe("planner edit interactions", () => {
   });
 });
 
+describe("Review downloaded mission (client-only)", () => {
+  it("shows the draft warning and never changes the planner or calls fetch for any review result", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+
+    const panel = screen.getByTestId("mission-download-review");
+    expect(panel.textContent).toContain(
+      "Current plan is an unfinished draft with no normal waypoints",
+    );
+
+    clickCanvasAdd(1);
+    const previewBefore = screen.getByTestId("json-preview").textContent;
+    const rowsBefore = document.querySelectorAll(
+      '[data-testid^="waypoint-row-"]',
+    ).length;
+    const input = screen.getByLabelText("review downloaded mission json file");
+    if (!(input instanceof HTMLInputElement)) {
+      throw new Error("review input missing");
+    }
+
+    const payloads = [
+      {
+        json: JSON.stringify({
+          version: 1,
+          items: [
+            { type: "takeoff", altitude_m: 10 },
+            {
+              type: "waypoint",
+              lat_deg: -35.3,
+              lon_deg: 149.1,
+              altitude_m: 10,
+              hold_s: 0,
+              accept_radius_m: 0,
+            },
+            { type: "rtl" },
+          ],
+        }),
+        expectedTestId: "download-snapshot",
+      },
+      {
+        json: JSON.stringify({ version: 1, items: [] }),
+        expectedTestId: "download-review-empty",
+      },
+      {
+        json: JSON.stringify({
+          error: {
+            code: 4,
+            message: "not connected",
+            detail: { reason: "not_connected", hint: "retry" },
+          },
+        }),
+        expectedTestId: "download-review-mavctl-error",
+      },
+      {
+        json: "{not json",
+        expectedTestId: "download-review-invalid",
+      },
+    ];
+
+    for (let index = 0; index < payloads.length; index += 1) {
+      const payload = payloads[index];
+      if (payload === undefined) {
+        continue;
+      }
+      const file = new File([payload.json], `download-${index}.json`, {
+        type: "application/json",
+      });
+      Object.defineProperty(input, "files", {
+        value: [file],
+        configurable: true,
+      });
+      fireEvent.change(input);
+      await waitFor(() => {
+        expect(screen.getByTestId(payload.expectedTestId)).toBeInTheDocument();
+      });
+      expect(screen.getByTestId("json-preview").textContent).toBe(previewBefore);
+      expect(
+        document.querySelectorAll('[data-testid^="waypoint-row-"]').length,
+      ).toBe(rowsBefore);
+    }
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(panel.querySelectorAll("button")).toHaveLength(0);
+  });
+});
+
 // -- Local Dry-Run Mode (fetch mocked; no child_process) ------------------------
 
 const EXACT_LOCAL_WARNING =

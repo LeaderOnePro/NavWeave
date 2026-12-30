@@ -25,6 +25,9 @@ NavWeave only owns:
   transforms between planner state and Mission JSON v1;
 - **visualization** — the offline SVG canvas (grid, markers, polyline);
 - **preview** — the live JSON preview and the validation error panel;
+- **download review** — client-only read-only review of saved
+  `mavctl mission download --json` files (canonical snapshot + pure
+  comparison against the current plan; never applied to the planner);
 - **confirmation UX** — export flow, dry-run review panel, safety banners;
 - **Local Host** — the loopback-only HTTP bridge (`src/host/`) that exposes
   the dry-run/read-only mavctl surface to the browser through four routes;
@@ -50,7 +53,9 @@ src/
 │   ├── schema.ts       structural parsing (unknown JSON → MissionV1)
 │   ├── validation.ts   mavctl-mirroring semantic rules
 │   ├── serialize.ts    stable export formatting
-│   └── transforms.ts   planner state ⇄ mission document
+│   ├── transforms.ts   planner state ⇄ mission document
+│   ├── downloadContract.ts  read-only download JSON parser
+│   └── compare.ts      pure canonical snapshot comparison
 ├── vehicle/      vehicle status types + mock/unknown vehicle state
 ├── bridge/       MavctlClient abstraction (Mock default, local opt-in)
 │   ├── LocalMavctlClient.ts      Node-only spawn bridge (host side)
@@ -89,3 +94,7 @@ src/
    `127.0.0.1:43173`), serves exactly four routes, emits no CORS headers,
    and rejects non-loopback browser origins. See
    [LOCAL_HOST_BRIDGE.md](LOCAL_HOST_BRIDGE.md).
+7. **Review downloaded mission** is client-only: it reads a local JSON file
+   chosen by the user, never invokes mavctl/the Local Host/`fetch`/a
+   subprocess, and never imports or applies the snapshot to the planner.
+   Downloaded `land` items are shown read-only.

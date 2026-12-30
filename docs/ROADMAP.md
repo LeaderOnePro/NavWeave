@@ -17,7 +17,12 @@ missions; mavctl executes them safely.**
       exposes `LocalMavctlClient` through four `/api` routes; browser-safe
       fetch client, Vite `/api` proxy, and Local Dry-Run Mode UI (see
       [LOCAL_HOST_BRIDGE.md](LOCAL_HOST_BRIDGE.md));
-- [ ] `mission download` read-only display, diff against the current plan
+- [x] Client-only **Review downloaded mission** for saved
+      `mavctl mission download --json` files: read-only canonical snapshot,
+      `land` shown read-only, pure diff against the current planner; never
+      applied to the planner and no mavctl/Local Host invocation
+- [ ] Live `mission download` through Local Host (requires owner-reviewed
+      allowlist/route expansion)
 - [ ] Land item editing (lat/lon/alt + abort altitude) in the canvas —
       until then, imports containing `land` (or shapes other than
       `takeoff` → ≤ 98 `waypoint` → terminal `rtl`) are rejected explicitly

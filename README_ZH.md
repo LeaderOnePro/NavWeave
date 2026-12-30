@@ -39,6 +39,7 @@ mavctl 拥有执行侧：MAVLink、安全护栏、mission 线路协议与载具�
 | 全局高度 + 单航点 hold / acceptance radius 编辑 | 区域 survey / polygon 覆盖规划 |
 | 与 mavctl 规则一致的 Mission JSON v1 校验 | MAVLink 线路编码（永远不做——线路归 mavctl） |
 | JSON 预览 + 导入/导出（`mission.json`） | 执行类命令：非 dry-run 的 `mission upload`、`mission start`、`mission clear` |
+| 仅客户端 **Review downloaded mission / 审阅已下载任务**（读取保存的 `mavctl mission download --json` 文件 → 只读 snapshot + 与当前规划比较；绝不应用到 planner；`land` 显示为只读） | 真实调用 `mavctl mission download` / Local Host download 路由 |
 | mavctl dry-run 校验桥（默认 Mock；Local Dry-Run Mode 经回环 Local Host） | 基于 health 的 gating、agent 聊天 / LLM 集成 |
 | 仅回环 Local Host（`pnpm host`）：`/api/health`、status、telemetry、dry-run；其余 404/405 | 公网/远程暴露 Local Host、宽泛 CORS |
 | Mock 载具状态面板（明确标注 **Mode: Mock**） | 多用户、登录、数据库、云部署 |
@@ -97,6 +98,14 @@ NavWeave 生成的正是 mavctl 消费的格式：
 
 校验规则与 mavctl 的 Mission JSON v1 一致（takeoff 必须在最前、
 `land`/`rtl` 终止、最多 100 项、严格字段集、数值范围有限）。
+
+## 审阅已下载任务（仅客户端）
+
+使用 **Review downloaded mission / 审阅已下载任务** 选择保存的
+`mavctl mission download --json` 输出文件。NavWeave 使用只读 download
+contract 解析，展示 canonical snapshot（包括标记为只读的 `land` 项），并与
+当前 planner 的 Mission JSON v1 比较。该功能仅用于审阅：不调用 mavctl 或
+Local Host，不使用 `fetch`/子进程，也绝不会导入、应用、上传或替换当前规划。
 
 ## 本地开发
 
