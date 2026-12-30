@@ -160,6 +160,7 @@ export function MissionDownloadComparison({
     const readId = readIdRef.current + 1;
     readIdRef.current = readId;
     setFileError(null);
+    setResult(null);
 
     let text: string;
     try {

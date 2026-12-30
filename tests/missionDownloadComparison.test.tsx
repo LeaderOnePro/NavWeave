@@ -30,7 +30,11 @@ const DRAFT_MISSION: MissionV1 = {
 
 function selectDownloadFile(
   json: string,
-  options: { readonly name?: string; readonly readError?: string } = {},
+  options: {
+    readonly name?: string;
+    readonly readError?: string;
+    readonly readText?: () => Promise<string>;
+  } = {},
 ): void {
   const input = screen.getByLabelText("review downloaded mission json file");
   if (!(input instanceof HTMLInputElement)) {
@@ -44,6 +48,13 @@ function selectDownloadFile(
     Object.defineProperty(file, "text", {
       configurable: true,
       value: () => Promise.reject(new Error(readError)),
+    });
+  }
+  const readText = options.readText;
+  if (readText !== undefined) {
+    Object.defineProperty(file, "text", {
+      configurable: true,
+      value: readText,
     });
   }
   Object.defineProperty(input, "files", {
@@ -90,6 +101,55 @@ describe("MissionDownloadComparison — client-only read-only review", () => {
       screen.getByTestId("mission-download-review").querySelectorAll("button"),
     ).toHaveLength(0);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("clears the previous snapshot while a new file is still being read", async () => {
+    render(
+      <MissionDownloadComparison currentMission={CURRENT_MISSION} />,
+    );
+    selectDownloadFile(JSON.stringify(CURRENT_MISSION));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("download-snapshot")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("download-comparison")).toBeInTheDocument();
+
+    let resolveRead!: (text: string) => void;
+    const pendingRead = new Promise<string>((resolve) => {
+      resolveRead = resolve;
+    });
+    const nextMission: MissionV1 = {
+      version: 1,
+      items: [
+        { type: "takeoff", altitude_m: 20 },
+        {
+          type: "waypoint",
+          lat_deg: -35.4,
+          lon_deg: 149.2,
+          altitude_m: 20,
+          hold_s: 0,
+          accept_radius_m: 0,
+        },
+        { type: "rtl" },
+      ],
+    };
+
+    selectDownloadFile(JSON.stringify(nextMission), {
+      readText: () => pendingRead,
+    });
+
+    expect(screen.queryByTestId("download-snapshot")).toBeNull();
+    expect(screen.queryByTestId("download-comparison")).toBeNull();
+
+    resolveRead(JSON.stringify(nextMission));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("download-snapshot-summary").textContent,
+      ).toContain("takeoff → waypoint → rtl");
+    });
+    expect(screen.getByTestId("download-item-0").textContent).toContain(
+      "altitude_m=20 m",
+    );
   });
 
   it("displays canonical defaults for omitted optional fields", async () => {
